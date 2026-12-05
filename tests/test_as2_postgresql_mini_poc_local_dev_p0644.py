@@ -6,6 +6,7 @@ scope without implying production evidence or production activation.
 """
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
@@ -37,12 +38,15 @@ def test_local_compose_declares_postgres_logical_replication_controls() -> None:
 
 
 def test_local_compose_declares_pgbouncer_transaction_pooling_rehearsal() -> None:
-    source = _compose_text()
-    assert "pgbouncer" in source
-    assert "PGBOUNCER_POOL_MODE: transaction" in source
-    assert "PGBOUNCER_MAX_CLIENT_CONN" in source
-    assert "PGBOUNCER_DEFAULT_POOL_SIZE" in source
-    assert "56432:6432" in source
+    service = re.search(r"^  pgbouncer:\n(.*?)(?=^  \S|\Z)", _compose_text(), re.M | re.S)
+    assert service is not None
+    lines = service.group(1).splitlines()
+    # The pinned edoburu image reads unprefixed settings and defaults to port 5432.
+    assert "      POOL_MODE: transaction" in lines
+    assert "      AUTH_TYPE: scram-sha-256" in lines
+    assert '      MAX_CLIENT_CONN: "200"' in lines
+    assert '      DEFAULT_POOL_SIZE: "20"' in lines
+    assert '      - "56432:5432"' in lines
 
 
 def test_local_compose_declares_optional_cdc_verification_stack() -> None:

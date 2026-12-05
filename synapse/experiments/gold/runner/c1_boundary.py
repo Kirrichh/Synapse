@@ -12,6 +12,7 @@ from dataclasses import asdict, dataclass, fields
 from pathlib import Path
 import hashlib
 import json
+import re
 import subprocess
 
 from synapse.change.contract import parse_task_contract_text
@@ -1207,6 +1208,20 @@ def classify_c1_authority_receipt(
     )
 
 
+def c1_no_candidate_detail(receipt: C1AuthorityReceipt) -> dict[str, object]:
+    """Expose only producer-owned reason tokens from the sealed C1 record."""
+    checked = require_c1_authority_receipt(receipt)
+    if checked.c1_status != GOLD_NO_CANDIDATE:
+        raise _fail(GoldRunFailureCode.AUTHORITY_MISMATCH, "C1 did not return no candidate")
+    payload = _record_payload(_strict_json_object(checked.record_bytes, line_number=1))
+    detail = {}
+    for key in ("failure_code", "failure_phase"):
+        value = payload.get(key)
+        if type(value) is str and re.fullmatch(r"[A-Za-z0-9_]{1,96}", value):
+            detail[key] = value
+    return {**detail, "c1_result_ref": checked.c1_result_ref.to_dict()}
+
+
 def classify_c1_attempt(value: C1AttemptExecution) -> AttemptClassification:
     """Classify a live boundary result through its durable authority receipt."""
 
@@ -1224,6 +1239,7 @@ __all__ = [
     "C1AuthorityReceipt",
     "c1_authority_receipt_bytes",
     "c1_authority_receipt_ref",
+    "c1_no_candidate_detail",
     "classify_c1_authority_receipt",
     "classify_c1_attempt",
     "read_c1_authority_receipt",

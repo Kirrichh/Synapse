@@ -37,6 +37,12 @@ def test_failed_change_retains_evidence_and_never_claims_unexecuted_checks(tmp_p
         assert proof['c1']['commands_complete'] is False
         assert proof['c1']['oracle_result_ref'] is None and proof['c1']['oracle_resolved'] is None
         assert proof['reusable_candidates'] == []
+        assert completed['attempt_failures'] == [{
+            'attempt_index': 1,
+            'failure_code': 'VERIFICATION_FAILED',
+            'failure_phase': 'reproduction_after',
+            'c1_result_ref': proof['c1']['c1_result_ref'],
+        }]
         stage10 = FileStage10RecordStore(case.run_root / 'stage10/records',
             mutation_fence=FileSnapshotFence(case.run_root / 'stage10/coordinator'), read_only=True)
         _, accepted, _ = stage10.read_plan_bundle(intent_ref=attempt.context.phase_refs.intent_ref,
@@ -73,5 +79,6 @@ def test_failed_change_retains_evidence_and_never_claims_unexecuted_checks(tmp_p
         before = (case.run_root / 'gold_attempts.jsonl').read_bytes()
         code, resumed = case.cli('project', 'resume', '--run-dir', case.run_root)
         assert code == 0 and resumed['outcome_status'] == 'NO_CANDIDATE', resumed
+        assert resumed['attempt_failures'] == completed['attempt_failures']
         assert len(requests) == 1 and report_path.read_bytes() == report_bytes
         assert (case.run_root / 'gold_attempts.jsonl').read_bytes() == before

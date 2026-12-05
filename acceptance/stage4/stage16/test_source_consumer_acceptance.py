@@ -50,6 +50,13 @@ def test_source_recipe_reaches_actual_replay_and_worker_without_rewriting_its_or
     assert code == 0, completed
     assert completed['status'] == 'GOLD_STOPPED_NO_PROGRESS', completed
     assert completed['result']['structured_outcome']['payload']['status'] == 'NO_CANDIDATE'
+    attempt = completed['result']['structured_outcome']['payload']['attempt_outcomes'][0]['outcome']['payload']
+    assert completed['attempt_failures'] == [{
+        'attempt_index': 1,
+        'failure_code': 'NO_CANDIDATE',
+        'failure_phase': 'materialization',
+        'c1_result_ref': attempt['verification']['payload']['c1']['c1_result_ref'],
+    }]
     prompt = case.worker.read_text()
     assert json.loads(prompt)['schema_version'] == 'synapse.worker.task-input/v1'
     assert 'observed-add -1' not in prompt

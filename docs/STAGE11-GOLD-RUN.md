@@ -241,6 +241,15 @@ continuing attempt captures current authoritative heads; the frozen heads
 remain required history prefixes. Copying history into a second permissive
 project world is unnecessary and is not part of this path.
 
+A terminal CLI response with `outcome_status: NO_CANDIDATE` includes
+`attempt_failures`, a list of the C1 no-candidate attempts with their attempt
+index, recorded failure code and phase when available, and C1 result reference.
+For example, `NO_CANDIDATE` at `materialization` differs from
+`VERIFICATION_FAILED` at `reproduction_after`. A null list signals that the
+diagnostic projection could not be verified. The CLI derives it from existing
+checkpoints on completion and resume; it does not change the durable outcome,
+admit any candidate, or repeat execution.
+
 Worker usage remains available in the CLI's `worker_records` JSONL file,
 under `payload.materialization_diagnostics.usage`, and in durable worker
 completion records. Available fields include input/output/thinking/total

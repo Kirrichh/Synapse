@@ -465,6 +465,32 @@ def compose_frozen_gold_run(inputs, *, accounting=None) -> GoldRunProductionComp
     )
 
 
+def _operator_no_candidate_details(store, result):
+    """Project the already validated C1 checkpoints, not the mutable JSONL log."""
+    from .canonicalization import HashBoundRef
+    from .runner.c1_boundary import GOLD_NO_CANDIDATE, c1_no_candidate_detail, restore_c1_authority_receipt
+    from .runner.records import RecordKind
+    from .runner.run_progress import AttemptProgressPhase, progress_key
+    from .stage10.context_codec import decode_base64url
+
+    outcome = result.structured_outcome["payload"]
+    details = []
+    for summary, member in zip(result.attempts, outcome["attempt_outcomes"], strict=True):
+        if summary.c1_status != GOLD_NO_CANDIDATE:
+            continue
+        verification = member["outcome"]["payload"]["verification"]["payload"]
+        ref = HashBoundRef.from_dict(verification["c1_receipt_ref"])
+        key = progress_key(summary.attempt_index, AttemptProgressPhase.C1_COMPLETED)
+        record = store.get(kind=RecordKind.ATTEMPT_PROGRESS, key=key)
+        if record is None:
+            raise _fail(GoldRunFailureCode.RECORD_MISSING, "C1 completion checkpoint is unavailable")
+        receipt = restore_c1_authority_receipt(
+            decode_base64url(record.payload["payload"]["payload_base64url"]), expected_ref=ref,
+        )
+        details.append({"attempt_index": summary.attempt_index, **c1_no_candidate_detail(receipt)})
+    return details
+
+
 def execute_gold_project_run(*, run_root: Path, court, state_root: Path | None = None,
                              declaration_path: Path | None = None) -> tuple[int, dict[str, object]]:
     """Canonical application action: start or resume the same durable Gold run.
@@ -521,8 +547,18 @@ def execute_gold_project_run(*, run_root: Path, court, state_root: Path | None =
         if recorder is not None and execution_cut is None:
             recorder.seal(reference(result.stored_dict(), result.payload()["schema_version"]))
         from .stage15.run_observability import observe_completed_run
+        outcome_status = result.structured_outcome["payload"]["status"]
+        operator_details = {}
+        if outcome_status == "NO_CANDIDATE":
+            operator_details["attempt_failures"] = None
         try:
             with composition.record_recovery.session() as session:
+                if "attempt_failures" in operator_details:
+                    try:
+                        operator_details["attempt_failures"] = _operator_no_candidate_details(session.store, result)
+                    except (ValueError, KeyError, TypeError, OSError):
+                        # A missing diagnostic cannot change the completed decision or cause execution.
+                        pass
                 observations = observe_completed_run(session=session,
                     publication_root=Path(inputs.data["project_state_root"]) / "publications",
                     capture_cut=None if accounting is None else (accounting.store.resource_execution_cut() or accounting.store.cut()),
@@ -533,7 +569,7 @@ def execute_gold_project_run(*, run_root: Path, court, state_root: Path | None =
             observations = {"status": "UNAVAILABLE", "detail": type(exc).__name__,
                             "economic_claims": "BLOCKED_MISSING_OBSERVATIONS"}
         return 0, {"status": result.final_status.value,
-                   "outcome_status": result.structured_outcome["payload"]["status"],
+                   "outcome_status": outcome_status, **operator_details,
                    "outcome_ref": result.structured_outcome["outcome_ref"],
                    "result": result.payload(), "observability": observations, "project_memory": memory_status, "run_root": str(root),
                    "worker_records": str(root / "gold_attempts.jsonl")}

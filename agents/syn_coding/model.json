@@ -1,0 +1,32 @@
+{
+  "schema": "syn-agent.configuration/v3",
+  "namespace": "syn-agent-default",
+  "max_calls": 3,
+  "memory": {
+    "schema": "syn-agent.memory/v3",
+    "namespace": "syn-agent-default",
+    "clock": 0,
+    "facts": [],
+    "forgotten": [],
+    "episodes": [],
+    "samples": [],
+    "weights": [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    "traces": [],
+    "round": 0,
+    "policy_weights": []
+  },
+  "feedback": [],
+  "commands": [],
+  "procedures": [],
+  "explore_every": 0,
+  "execution_mode": "BROKER"
+}

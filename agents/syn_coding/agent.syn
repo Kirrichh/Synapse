@@ -1,0 +1,856 @@
+// Agent-owned compact state. The canonical runtime owns persistence and audit.
+// No filesystem, provider or Synapse system-memory access occurs here.
+
+fn item(values, wanted) {
+    let position = 0
+    for value in values {
+        if position == wanted { return value }
+        position = position + 1
+    }
+    assert false, "index outside bounded data"
+}
+fn has(values, wanted) {
+    for value in values { if value == wanted { return true } }
+    return false
+}
+fn lower_text(text) {
+    let result = ""
+    for character in text {
+        let normalized = character
+        if (character >= "A" and character <= "Z") or (character >= "А" and character <= "Я") or character == "Ё" {
+            let position = 0
+            for upper in "ABCDEFGHIJKLMNOPQRSTUVWXYZАБВГДЕЁЖЗИЙКЛМНОПРСТУФХЦЧШЩЪЫЬЭЮЯ" {
+                if character == upper { normalized = item("abcdefghijklmnopqrstuvwxyzабвгдеёжзийклмнопрстуфхцчшщъыьэюя", position) }
+                position = position + 1
+            }
+        }
+        result = result + normalized
+    }
+    return result
+}
+fn terms(text) {
+    assert type(text) == "str" and len(text) <= 8192, "text budget"
+    let result = []
+    let current = ""
+    for character in lower_text(text) + " " {
+        if (character >= "a" and character <= "z") or (character >= "а" and character <= "я") or character == "ё" or (character >= "0" and character <= "9") or character == "_" {
+            current = current + character
+        } else {
+            if len(current) > 2 and not has(result, current) and len(result) < 64 {
+                result = result + [current]
+            }
+            current = ""
+        }
+    }
+    return result
+}
+fn overlap(left, right) {
+    let count = 0
+    for term in left { if has(right, term) { count = count + 1 } }
+    return count
+}
+fn features(proposal, public_task) {
+    let count = 0
+    let size = 0
+    let deleting = 0
+    let creating = 0
+    let new_terms = []
+    for alternative in proposal.alternatives {
+        for edit in alternative.edits {
+            count = count + 1
+            size = size + len(edit.old) + len(edit.new)
+            if edit.new == "" { deleting = 1 }
+            if edit.old == "" { creating = 1 }
+            if len(edit.new) <= 8192 { new_terms = new_terms + terms(edit.new) }
+        }
+    }
+    let one_alternative = 0
+    let one_edit = 0
+    let many_edits = 0
+    let small = 0
+    let related = 0
+    if len(proposal.alternatives) == 1 { one_alternative = 1 }
+    if count == 1 { one_edit = 1 }
+    if count > 1 { many_edits = 1 }
+    if size <= 80 { small = 1 }
+    if overlap(terms(public_task), new_terms) > 0 { related = 1 }
+    return [1,one_alternative,one_edit,many_edits,small,deleting,creating,related]
+}
+fn score(weights, vector) {
+    let result = 0
+    let i = 0
+    for weight in weights {
+        result = result + weight * item(vector, i)
+        i = i + 1
+    }
+    return result
+}
+fn train(samples) {
+    let weights = [0,0,0,0,0,0,0,0]
+    for sample in samples {
+        if sample.label * score(weights, sample.features) <= 0 {
+            let updated = []
+            let i = 0
+            for weight in weights {
+                updated = updated + [max(-4096,min(4096,weight + sample.label * item(sample.features,i)))]
+                i = i + 1
+            }
+            weights = updated
+        }
+    }
+    return weights
+}
+fn valid_vector(vector) {
+    assert type(vector) == "list" and len(vector) == 8, "feature shape"
+    for value in vector { assert type(value) == "int" and (value == 0 or value == 1), "feature domain" }
+    assert item(vector,0) == 1, "bias feature"
+}
+fn valid_hash(value) {
+    assert type(value) == "str" and len(value) == 64, "hash shape"
+    for character in value { assert (character >= "0" and character <= "9") or (character >= "a" and character <= "f"), "hash encoding" }
+}
+fn effect_hint(success, failure, unverified) {
+    if success and failure { return "Здесь были и удачные, и неудачные пути; проверь условия заново." }
+    if failure { return "На этом пути уже встречалась преграда; подробности свёрнуты, нужна новая проверка." }
+    if success { return "Этот путь однажды оказался проходимым; подробности свёрнуты, нужна новая проверка." }
+    return "Здесь остался след, но подтверждённого исхода нет."
+}
+fn check_memory(memo, namespace) {
+    assert memo.schema == "syn-agent.memory/v3" and len(memo) == 11, "unknown memory schema"
+    assert memo.namespace == namespace, "foreign agent memory namespace"
+    assert type(memo.clock) == "int" and memo.clock >= 0, "logical clock"
+    assert type(memo.round) == "int" and memo.round >= 0 and memo.round <= 1000000000, "policy round"
+    assert type(memo.facts) == "list" and type(memo.forgotten) == "list" and type(memo.episodes) == "list" and type(memo.samples) == "list", "memory collections"
+    assert type(memo.weights) == "list" and len(memo.weights) == 8, "weight shape"
+    for weight in memo.weights { assert type(weight) == "int" and weight >= -4096 and weight <= 4096, "weight domain" }
+    assert len(memo.facts) <= 128 and len(memo.forgotten) <= 128, "fact budget"
+    assert len(memo.episodes) <= 64 and len(memo.samples) <= 128, "experience budget"
+    assert type(memo.traces) == "list" and len(memo.traces) <= 128, "effect trace budget"
+    let trace_keys = []
+    for trace in memo.traces {
+        assert type(trace) == "dict" and len(trace) == 9 and trace.schema == "syn-agent.effect-trace/v1", "effect trace shape"
+        assert type(trace.key) == "str" and len(trace.key) > 0 and len(trace.key) <= 128, "effect trace key"
+        assert not has(trace_keys,trace.key) and not has(memo.forgotten,trace.key), "duplicate or erased effect trace"
+        trace_keys = trace_keys + [trace.key]
+        assert type(trace.verified_success) == "bool" and type(trace.verified_failure) == "bool" and type(trace.unverified) == "bool", "effect flags"
+        assert trace.verified_success or trace.verified_failure or trace.unverified, "empty effect trace"
+        assert type(trace.details_retained) == "bool" and type(trace.execution_authority) == "bool" and trace.details_retained == false and trace.execution_authority == false, "trace grants no replay or execution"
+        assert trace.hint == effect_hint(trace.verified_success,trace.verified_failure,trace.unverified), "effect hint differs"
+        assert type(trace.tick) == "int" and trace.tick > 0 and trace.tick <= memo.clock, "effect trace time"
+    }
+    let forgotten_keys = []
+    for key in memo.forgotten {
+        assert type(key) == "str" and len(key) > 0 and len(key) <= 128, "tombstone key"
+        assert not has(forgotten_keys,key), "duplicate tombstone"
+        forgotten_keys = forgotten_keys + [key]
+    }
+    let identities = []
+    for fact in memo.facts {
+        assert not has(identities,fact.id), "duplicate fact identity"
+        identities = identities + [fact.id]
+        assert not has(memo.forgotten,fact.key), "forgotten fact restored"
+        assert type(fact.key) == "str" and len(fact.key) > 0 and len(fact.key) <= 128, "fact key"
+        assert type(fact.value) == "str" and len(fact.value) <= 1024, "fact value"
+        assert fact.visibility == "LOCAL_ONLY", "memory cannot be public"
+        assert type(fact.tick) == "int" and fact.tick > 0 and fact.tick <= memo.clock, "fact time"
+        assert type(fact.id) == "str" and len(fact.id) > 0 and len(fact.id) <= 128, "fact identity"
+        valid_hash(fact.source)
+        if fact.replaces != "" {
+            let predecessor = false
+            for older in memo.facts {
+                if older.id == fact.replaces and older.key == fact.key and older.tick < fact.tick { predecessor = true }
+            }
+            assert predecessor, "invalid correction lineage"
+        }
+    }
+    let episode_ids = []
+    for episode in memo.episodes {
+        assert type(episode) == "dict" and len(episode) == 13, "episode shape"
+        assert not has(episode_ids,episode.id), "duplicate episode"
+        episode_ids = episode_ids + [episode.id]
+        valid_vector(episode.features)
+        valid_hash(episode.task)
+        valid_hash(episode.proposal)
+        assert not has(memo.forgotten,episode.task), "forgotten episode restored"
+        assert type(episode.tick) == "int" and episode.tick > 0 and episode.tick <= memo.clock, "episode time"
+        assert episode.decision == "SUBMIT" or episode.decision == "DECLINE", "episode decision"
+        assert episode.outcome == "PROPOSED" or episode.outcome == "VERIFIED_SUCCESS" or episode.outcome == "VERIFIED_FAILURE", "episode outcome"
+        if episode.outcome != "PROPOSED" { valid_hash(episode.source) }
+        check_selection(episode,memo.forgotten)
+    }
+    let sample_ids = []
+    for sample in memo.samples {
+        assert type(sample) == "dict" and len(sample) == 10, "sample shape"
+        assert not has(sample_ids,sample.id), "duplicate training evidence"
+        sample_ids = sample_ids + [sample.id]
+        assert type(sample.label) == "int" and (sample.label == 1 or sample.label == -1), "training label"
+        valid_vector(sample.features)
+        valid_hash(sample.source)
+        valid_hash(sample.task)
+        valid_hash(sample.proposal)
+        assert sample.id == sample.source, "training evidence identity"
+        assert not has(memo.forgotten,sample.task), "forgotten training restored"
+        check_selection(sample,memo.forgotten)
+    }
+    assert memo.weights == train(memo.samples), "weights do not match retained evidence"
+    assert memo.policy_weights == policy_weights(memo.samples), "policy weights do not match retained evidence"
+}
+fn store_fact(memo, command) {
+    assert type(command.key) == "str" and len(command.key) > 0 and len(command.key) <= 128, "fact key"
+    assert type(command.value) == "str" and len(command.value) <= 1024, "fact value"
+    assert type(command.id) == "str" and len(command.id) > 0 and len(command.id) <= 128, "fact identity"
+    valid_hash(command.source)
+    assert not has(memo.forgotten,command.key), "forgotten key needs a new namespace"
+    let already = false
+    for fact in memo.facts {
+        if fact.id == command.id {
+            assert fact.key == command.key and fact.value == command.value and fact.source == command.source and fact.replaces == command.replaces, "identity reused with different fact"
+            already = true
+        }
+    }
+    if already { return memo }
+    assert len(memo.facts) < 128, "fact capacity; explicit forgetting required"
+    if command.replaces != "" {
+        let found = false
+        for fact in memo.facts {
+            if fact.id == command.replaces and fact.key == command.key { found = true }
+        }
+        assert found, "correction requires its predecessor"
+    }
+    memo.clock = memo.clock + 1
+    memo.facts = memo.facts + [{"id":command.id,"key":command.key,"value":command.value, "source":command.source,"replaces":command.replaces,"tick":memo.clock,"visibility":"LOCAL_ONLY"}]
+    return memo
+}
+fn forget_key(memo, key) {
+    assert type(key) == "str" and len(key) > 0 and len(key) <= 128, "forget key"
+    if not has(memo.forgotten,key) {
+        assert len(memo.forgotten) < 128, "tombstone capacity"
+        memo.forgotten = memo.forgotten + [key]
+    }
+    let retained = []
+    for fact in memo.facts { if fact.key != key { retained = retained + [fact] } }
+    memo.facts = retained
+    let episodes = []
+    for episode in memo.episodes { if episode.task != key and episode.fact_key != key { episodes = episodes + [episode] } }
+    memo.episodes = episodes
+    let samples = []
+    for sample in memo.samples { if sample.task != key and sample.fact_key != key { samples = samples + [sample] } }
+    if len(samples) != len(memo.samples) {
+        memo.weights = train(samples)
+        memo.policy_weights = policy_weights(samples)
+    }
+    memo.samples = samples
+    let traces = []
+    for trace in memo.traces { if trace.key != key { traces = traces + [trace] } }
+    memo.traces = traces
+    memo.clock = memo.clock + 1
+    return memo
+}
+fn retain_effect(memo, key, success, failure, unverified) {
+    for trace in memo.traces {
+        if trace.key == key {
+            trace.verified_success = trace.verified_success or success
+            trace.verified_failure = trace.verified_failure or failure
+            trace.unverified = trace.unverified or unverified
+            trace.hint = effect_hint(trace.verified_success,trace.verified_failure,trace.unverified)
+            trace.tick = memo.clock
+            return memo
+        }
+    }
+    assert len(memo.traces) < 128, "effect trace capacity"
+    memo.traces = memo.traces + [{"schema":"syn-agent.effect-trace/v1","key":key,"verified_success":success,"verified_failure":failure,"unverified":unverified,"hint":effect_hint(success,failure,unverified),"tick":memo.clock,"details_retained":false,"execution_authority":false}]
+    return memo
+}
+fn compact_key(memo, key) {
+    assert type(key) == "str" and len(key) > 0 and len(key) <= 128, "compact key"
+    assert not has(memo.forgotten,key), "erased key cannot produce a reminder"
+    let retained = []
+    let episodes = []
+    let success = false
+    let failure = false
+    let unverified = false
+    let removed = false
+    for fact in memo.facts {
+        if fact.key == key {
+            removed = true
+            unverified = true
+        } else { retained = retained + [fact] }
+    }
+    for episode in memo.episodes {
+        if episode.task == key or episode.fact_key == key {
+            removed = true
+            if episode.outcome == "VERIFIED_SUCCESS" { success = true }
+            if episode.outcome == "VERIFIED_FAILURE" { failure = true }
+            if episode.outcome == "PROPOSED" { unverified = true }
+        } else { episodes = episodes + [episode] }
+    }
+    if not removed { return memo }
+    // Samples already contain only bounded features, labels and evidence hashes.
+    // Compaction keeps those lessons and weights; it deletes no training basis.
+    for sample in memo.samples {
+        if sample.task == key or sample.fact_key == key {
+            if sample.label == 1 { success = true } else { failure = true }
+        }
+    }
+    memo.clock = memo.clock + 1
+    memo = retain_effect(memo,key,success,failure,unverified)
+    memo.facts = retained
+    memo.episodes = episodes
+    return memo
+}
+fn current_facts(memo, as_of) {
+    let visible = []
+    for fact in memo.facts {
+        if fact.tick <= as_of and not has(memo.forgotten,fact.key) {
+            let replaced = false
+            for later in memo.facts {
+                if later.tick <= as_of and later.replaces == fact.id { replaced = true }
+            }
+            if not replaced { visible = visible + [fact] }
+        }
+    }
+    return visible
+}
+fn recall(memo, query) {
+    assert type(query.key) == "str" and len(query.key) <= 128 and type(query.text) == "str" and len(query.text) <= 8192, "query shape"
+    assert type(query.as_of) == "int" and query.as_of >= 0, "query time"
+    assert type(query.limit) == "int" and query.limit >= 1 and query.limit <= 8, "retrieval budget"
+    let as_of = query.as_of
+    if as_of == 0 { as_of = memo.clock }
+    assert as_of <= memo.clock, "future query"
+    let visible = current_facts(memo,as_of)
+    let reminders = []
+    for trace in memo.traces {
+        if query.key == trace.key and trace.tick <= as_of { reminders = reminders + [trace] }
+    }
+    let candidates = []
+    let conflict = false
+    let query_terms = []
+    if query.key == "" { query_terms = terms(query.text) }
+    for fact in visible {
+        let rank = 0
+        if query.key != "" {
+            if fact.key == query.key { rank = 1000 }
+        } else {
+            rank = overlap(query_terms,terms(fact.key + " " + fact.value))
+        }
+        if rank > 0 {
+            for other in visible {
+                if other.key == fact.key and other.value != fact.value { conflict = true }
+            }
+            candidates = candidates + [{"rank":rank,"record":fact}]
+        }
+    }
+    if conflict { return {"status":"CONFLICT","records":[],"as_of":as_of,"reminders":reminders} }
+    let chosen = []
+    let selected_ids = []
+    for position in range(query.limit) {
+        let best_rank = -1
+        let best_tick = -1
+        let best_id = ""
+        let best = {}
+        for candidate in candidates {
+            let fact = candidate.record
+            if not has(selected_ids,fact.id) {
+                if candidate.rank > best_rank or (candidate.rank == best_rank and fact.tick > best_tick) or (candidate.rank == best_rank and fact.tick == best_tick and fact.id < best_id) {
+                    best = fact
+                    best_rank = candidate.rank
+                    best_tick = fact.tick
+                    best_id = fact.id
+                }
+            }
+        }
+        if best_rank >= 0 {
+            chosen = chosen + [best]
+            selected_ids = selected_ids + [best_id]
+        }
+    }
+    let status = "FOUND"
+    if len(chosen) == 0 {
+        status = "UNKNOWN"
+        if len(reminders) > 0 { status = "REMINDER" }
+    }
+    return {"status":status,"records":chosen,"as_of":as_of,"reminders":reminders}
+}
+fn receive_feedback(memo, feedback) {
+    assert feedback.namespace == memo.namespace, "foreign feedback namespace"
+    valid_hash(feedback.source)
+    valid_hash(feedback.task)
+    valid_hash(feedback.proposal)
+    assert type(feedback.oracle) == "bool" and type(feedback.infra) == "bool", "feedback observation types"
+    if has(memo.forgotten,feedback.task) { return memo }
+    // The operator transport exports only a record bound by canonical resume.
+    // The model cannot submit feedback or assign itself a verified outcome.
+    let label = 0
+    if feedback.terminal == "FULL" and feedback.c1 == "GOLD_APPLIED_WITH_EVIDENCE" and feedback.oracle == true and feedback.infra == false { label = 1 }
+    if feedback.infra == false and feedback.oracle == false and feedback.c1 == "GOLD_ORACLE_UNRESOLVED" { label = -1 }
+    for sample in memo.samples {
+        if sample.id == feedback.source {
+            assert sample.task == feedback.task and sample.proposal == feedback.proposal and sample.label == label, "training evidence reused with different outcome"
+            return memo
+        }
+    }
+    if label == 0 { return memo }
+    let matches = []
+    for episode in memo.episodes {
+        let selected = true
+        if has(feedback,"decision") { selected = episode.id == feedback.decision }
+        if selected and episode.task == feedback.task and episode.proposal == feedback.proposal and episode.outcome == "PROPOSED" and episode.decision == "SUBMIT" {
+            matches = matches + [episode]
+        }
+    }
+    assert len(matches) == 1, "feedback has no unambiguous submitted episode"
+    let episode = item(matches,0)
+    // A forget removes dependent episodes as well. A delayed observation may
+    // not recreate a removed learning basis through a different task key.
+    assert not has(memo.forgotten,episode.fact_key), "forgotten feedback basis"
+    episode.outcome = "VERIFIED_SUCCESS"
+    if label == -1 { episode.outcome = "VERIFIED_FAILURE" }
+    episode.source = feedback.source
+    assert len(memo.samples) < 128, "learning capacity; explicit forgetting required"
+    memo.samples = memo.samples + [{"id":feedback.source,"task":feedback.task,"proposal":feedback.proposal,"features":episode.features,"label":label,"source":feedback.source, "procedure":episode.procedure,"contract":episode.contract,"fact_key":episode.fact_key,"fact_id":episode.fact_id}]
+    memo.weights = train(memo.samples)
+    memo.policy_weights = policy_weights(memo.samples)
+    return memo
+}
+fn remember_decision(memo, event, vector, estimate, status, review) {
+    if has(memo.forgotten,event.task_sha256) { return memo }
+    let identity = event.invocation_id + ":" + str(event.step)
+    for episode in memo.episodes { assert episode.id != identity, "decision already processed" }
+    // Working episodes are bounded; the authoritative history stays in Synapse.
+    let kept = []
+    let i = 0
+    for episode in memo.episodes {
+        if len(memo.episodes) < 64 or i > 0 { kept = kept + [episode] } else {
+            memo.clock = memo.clock + 1
+            memo = retain_effect(memo,episode.task,episode.outcome == "VERIFIED_SUCCESS",episode.outcome == "VERIFIED_FAILURE",episode.outcome == "PROPOSED")
+        }
+        i = i + 1
+    }
+    memo.clock = memo.clock + 1
+    memo.episodes = kept + [{"id":identity,"task":event.task_sha256,"proposal":event.proposal_sha256, "features":vector,"score":estimate,"decision":status,"outcome":"PROPOSED","source":"","tick":memo.clock, "procedure":review.procedure,"contract":review.contract,"fact_key":review.fact_key,"fact_id":review.fact_id}]
+    return memo
+}
+
+// Review procedures own local decision semantics only. Their result never
+// rewrites the model's proposal or extends the broker's public conversation.
+fn check_selection(record, forgotten) {
+    assert type(record.procedure) == "str" and len(record.procedure) > 0 and len(record.procedure) <= 64, "procedure identity"
+    if record.procedure == "public" {
+        assert record.contract == "" and record.fact_key == "" and record.fact_id == "", "public review has no memory basis"
+    } else {
+        valid_hash(record.contract)
+        assert type(record.fact_key) == "str" and len(record.fact_key) > 0 and len(record.fact_key) <= 128, "review fact key"
+        assert type(record.fact_id) == "str" and len(record.fact_id) > 0 and len(record.fact_id) <= 128, "review fact identity"
+        assert not has(forgotten,record.fact_key), "forgotten review basis restored"
+    }
+}
+fn policy_weights(samples) {
+    let result = []
+    for sample in samples {
+        if sample.procedure != "public" {
+            let found = false
+            for row in result {
+                if row.contract == sample.contract and row.fact_id == sample.fact_id {
+                    assert row.procedure == sample.procedure and row.fact_key == sample.fact_key, "review basis identity collision"
+                    let updated = []
+                    let i = 0
+                    for weight in row.weights {
+                        updated = updated + [weight + sample.label * item(sample.features,i)]
+                        i = i + 1
+                    }
+                    row.weights = updated
+                    row.support = row.support + 1
+                    found = true
+                }
+            }
+            if not found {
+                let weights = []
+                for feature in sample.features { weights = weights + [sample.label * feature] }
+                result = result + [{"procedure":sample.procedure,"contract":sample.contract,"fact_key":sample.fact_key,"fact_id":sample.fact_id,"weights":weights,"support":1}]
+            }
+        }
+    }
+    return result
+}
+fn upgrade_memory(memo) {
+    if memo.schema == "syn-agent.memory/v1" {
+        assert len(memo) == 8, "legacy memory shape"
+        memo.traces = []
+        memo.schema = "syn-agent.memory/v2"
+    }
+    if memo.schema == "syn-agent.memory/v2" {
+        assert len(memo) == 9, "legacy memory shape"
+        for episode in memo.episodes {
+            assert len(episode) == 9, "legacy episode shape"
+            episode.procedure = "public"
+            episode.contract = ""
+            episode.fact_key = ""
+            episode.fact_id = ""
+        }
+        for sample in memo.samples {
+            assert len(sample) == 6, "legacy sample shape"
+            sample.procedure = "public"
+            sample.contract = ""
+            sample.fact_key = ""
+            sample.fact_id = ""
+        }
+        memo.round = 0
+        memo.policy_weights = []
+        memo.schema = "syn-agent.memory/v3"
+    }
+    return memo
+}
+fn ends_with(text, suffix) {
+    if len(text) < len(suffix) { return false }
+    let i = len(text) - len(suffix)
+    for character in suffix {
+        if item(text,i) != character { return false }
+        i = i + 1
+    }
+    return true
+}
+fn check_procedures(procedures, mode) {
+    assert type(procedures) == "list" and len(procedures) <= 8, "procedure budget"
+    let identities = []
+    for procedure in procedures {
+        assert type(procedure) == "dict" and len(procedure) == 7, "procedure contract shape"
+        assert (mode == "BROKER" and procedure.operation == "require_replacement") or (mode == "LOCAL" and procedure.operation == "replace_unique"), "unknown procedure operation"
+        assert type(procedure.id) == "str" and len(procedure.id) > 0 and len(procedure.id) <= 64 and procedure.id != "public", "procedure id"
+        assert not has(identities,procedure.id), "duplicate procedure"
+        identities = identities + [procedure.id]
+        valid_hash(procedure.signature)
+        assert type(procedure.task_terms) == "list" and len(procedure.task_terms) > 0 and len(procedure.task_terms) <= 8, "procedure task terms"
+        let distinct = []
+        for term in procedure.task_terms {
+            assert terms(term) == [term] and not has(distinct,term), "procedure normalized task term"
+            distinct = distinct + [term]
+        }
+        assert type(procedure.path_suffix) == "str" and len(procedure.path_suffix) > 0 and len(procedure.path_suffix) <= 64, "procedure path suffix"
+        assert type(procedure.old) == "str" and len(procedure.old) > 0 and len(procedure.old) <= 1024, "procedure old text"
+        assert type(procedure.memory_key) == "str" and len(procedure.memory_key) > 0 and len(procedure.memory_key) <= 128, "procedure memory key"
+    }
+}
+fn public_review() {
+    return {"procedure":"public","contract":"","fact_key":"","fact_id":"","score":0,"support":1,"exploration":false,"reason":"PUBLIC_FALLBACK","action":"SUBMIT","observations":[]}
+}
+fn weighted_choice(memo, procedure, fact, vector) {
+    let candidate = {"procedure":procedure.id,"contract":procedure.signature,"fact_key":fact.key,"fact_id":fact.id,"score":0,"support":0,"exploration":false,"reason":"LEARNED_MEMORY_REVIEW","action":"SUBMIT","observations":[]}
+    for row in memo.policy_weights {
+        if row.contract == procedure.signature and row.fact_id == fact.id {
+            candidate.score = score(row.weights,vector)
+            candidate.support = row.support
+        }
+    }
+    return candidate
+}
+fn rank_choices(memo, candidates, explore_every) {
+    let chosen = public_review()
+    let explore = false
+    if explore_every > 0 { explore = memo.round % explore_every == 0 }
+    for candidate in candidates {
+        if explore {
+            if chosen.procedure == "public" or candidate.support < chosen.support or (candidate.support == chosen.support and candidate.procedure < chosen.procedure) { chosen = candidate }
+        } else {
+            // Transfer is bounded by the procedure and current fact identity.
+            // Normalize scores with integers and deterministic tie breaking.
+            if candidate.support > 0 and candidate.score > 0 {
+                if candidate.score * chosen.support > chosen.score * candidate.support or (candidate.score * chosen.support == chosen.score * candidate.support and candidate.procedure < chosen.procedure) { chosen = candidate }
+            }
+        }
+    }
+    if explore and chosen.procedure != "public" {
+        chosen.exploration = true
+        chosen.reason = "EXPLORATORY_MEMORY_REVIEW"
+    }
+    return chosen
+}
+fn select_review(memo, event, vector, procedures, explore_every) {
+    let chosen = public_review()
+    if len(event.proposal.alternatives) != 1 { return chosen }
+    let alternative = item(event.proposal.alternatives,0)
+    if len(alternative.edits) != 1 { return chosen }
+    let edit = item(alternative.edits,0)
+    let task_terms = terms(event.public_task)
+    let candidates = []
+    let observations = []
+    for procedure in procedures {
+        if overlap(procedure.task_terms,task_terms) == len(procedure.task_terms) and ends_with(edit.path,procedure.path_suffix) and edit.old == procedure.old {
+            let recalled = recall(memo,{"key":procedure.memory_key,"text":"","as_of":0,"limit":1})
+            observations = observations + [{"procedure":procedure.id,"status":recalled.status,"key":procedure.memory_key}]
+            // Unresolved contradictory or compacted local evidence requires a
+            // fresh operator observation. A trace is never a substitute fact.
+            if recalled.status == "CONFLICT" or recalled.status == "REMINDER" {
+                chosen.action = "ABSTAIN"
+                chosen.reason = "MEMORY_CONFLICT"
+                if recalled.status == "REMINDER" { chosen.reason = "MEMORY_RECHECK_REQUIRED" }
+                chosen.observations = observations
+                return chosen
+            }
+            if recalled.status == "FOUND" {
+                let fact = item(recalled.records,0)
+                let candidate = weighted_choice(memo,procedure,fact,vector)
+                if edit.new != fact.value { candidate.action = "CALL_MODEL" }
+                candidates = candidates + [candidate]
+            }
+        }
+    }
+    chosen = rank_choices(memo,candidates,explore_every)
+    chosen.observations = observations
+    if chosen.action == "CALL_MODEL" { chosen.reason = "MEMORY_MISMATCH" }
+    return chosen
+}
+fn starts_with(text, prefix) {
+    if len(text) < len(prefix) { return false }
+    let i = 0
+    for character in prefix {
+        if item(text,i) != character { return false }
+        i = i + 1
+    }
+    return true
+}
+fn path_in_scope(path, scopes) {
+    if type(path) != "str" or len(path) == 0 or len(path) > 256 or starts_with(path,"/") { return false }
+    let segment = ""
+    for character in path + "/" {
+        if character == "/" {
+            if segment == "" or segment == "." or segment == ".." or lower_text(segment) == ".git" { return false }
+            segment = ""
+        } else {
+            if not ((character >= "a" and character <= "z") or (character >= "A" and character <= "Z") or (character >= "0" and character <= "9") or character == "_" or character == "-" or character == ".") { return false }
+            segment = segment + character
+        }
+    }
+    for root in scopes { if path == root or starts_with(path,root + "/") { return true } }
+    return false
+}
+fn source_materials(input) {
+    assert type(input.sources) == "list" and len(input.sources) <= 64, "delivered source budget"
+    let result = []
+    let total = 0
+    for source in input.sources {
+        if source.role == "REFERENCE" and source.revision == input.task.repository_revision and source.applicability == "UNASSESSED" and path_in_scope(source.path,input.task.allowed_scope) {
+            assert type(source.text) == "str" and len(source.text) > 0 and len(source.text) <= 16384, "source text budget"
+            assert ends_with(source.text,input.text_format.line_feed) and not has(source.text,input.text_format.carriage_return), "source line endings"
+            let duplicate = false
+            for other in result {
+                if other.path == source.path {
+                    assert other.text == source.text, "ambiguous delivered source"
+                    duplicate = true
+                }
+            }
+            if not duplicate {
+                result = result + [{"path":source.path,"text":source.text}]
+                total = total + len(source.text)
+            }
+        }
+    }
+    assert len(result) <= 8 and total <= 32768, "local planning source budget"
+    return result
+}
+fn replace_unique(text, old, replacement) {
+    // Count overlapping occurrences before changing anything. Both matching
+    // and reconstruction are bounded Syn operations over delivered data.
+    let window_text = ""
+    let count = 0
+    let position = 0
+    let location = -1
+    for character in text {
+        window_text = window_text + character
+        if len(window_text) > len(old) {
+            let suffix = ""
+            let i = 0
+            for pending in window_text {
+                if i > 0 { suffix = suffix + pending }
+                i = i + 1
+            }
+            window_text = suffix
+        }
+        if window_text == old {
+            count = count + 1
+            location = position + 1 - len(old)
+        }
+        position = position + 1
+    }
+    if count != 1 { return {"text":text,"count":count} }
+    let result = ""
+    position = 0
+    for character in text {
+        if position == location { result = result + replacement }
+        if position < location or position >= location + len(old) { result = result + character }
+        position = position + 1
+    }
+    return {"text":result,"count":count}
+}
+fn diff_body(text, marker, line_feed) {
+    let result = marker
+    let lines = 0
+    let current = ""
+    for character in text {
+        current = current + character
+        if character == line_feed {
+            result = result + current
+            current = marker
+            lines = lines + 1
+        }
+    }
+    return {"text":result,"lines":lines}
+}
+fn plan_local(input, memo) {
+    let empty = {"action":"ABSTAIN","reason":"NO_SUPPORTED_PROCEDURE","review":public_review(),"proposal":{},"candidate":{"diff_text":"","touched_files":[]}}
+    let materials = source_materials(input)
+    let expected_paths = []
+    for effect in input.task.effects {
+        if effect.disposition == "EXPECTED" {
+            if effect.kind != "PATH_MODIFIED" or not path_in_scope(effect.subject_path,input.task.allowed_scope) {
+                empty.reason = "UNSUPPORTED_EFFECT"
+                return empty
+            }
+            expected_paths = expected_paths + [effect.subject_path]
+        }
+    }
+    let task_terms = terms(input.task.statement)
+    let choices = []
+    let plans = []
+    for procedure in input.procedures {
+        if overlap(procedure.task_terms,task_terms) == len(procedure.task_terms) {
+            let recalled = recall(memo,{"key":procedure.memory_key,"text":"","as_of":0,"limit":1})
+            if recalled.status == "CONFLICT" or recalled.status == "REMINDER" {
+                empty.reason = "MEMORY_CONFLICT"
+                if recalled.status == "REMINDER" { empty.reason = "MEMORY_RECHECK_REQUIRED" }
+                return empty
+            }
+            if recalled.status == "FOUND" {
+                let fact = item(recalled.records,0)
+                let edits = []
+                let patch = ""
+                let paths = []
+                let ambiguous = false
+                for material in materials {
+                    if ends_with(material.path,procedure.path_suffix) {
+                        let replaced = replace_unique(material.text,procedure.old,fact.value)
+                        if replaced.count > 1 { ambiguous = true }
+                        if replaced.count == 1 and replaced.text != material.text {
+                            assert len(replaced.text) <= 32768 and ends_with(replaced.text,input.text_format.line_feed) and not has(replaced.text,input.text_format.carriage_return), "replacement text contract"
+                            edits = edits + [{"path":material.path,"old":procedure.old,"new":fact.value}]
+                            let before = diff_body(material.text,"-",input.text_format.line_feed)
+                            let after = diff_body(replaced.text,"+",input.text_format.line_feed)
+                            patch = patch + "diff --git a/" + material.path + " b/" + material.path + input.text_format.line_feed + "--- a/" + material.path + input.text_format.line_feed + "+++ b/" + material.path + input.text_format.line_feed + "@@ -1," + str(before.lines) + " +1," + str(after.lines) + " @@" + input.text_format.line_feed + before.text + after.text
+                            paths = paths + [material.path]
+                        }
+                    }
+                }
+                if ambiguous {
+                    empty.reason = "AMBIGUOUS_OLD_TEXT"
+                    return empty
+                }
+                let complete = len(expected_paths) > 0
+                for expected in expected_paths { if not has(paths,expected) { complete = false } }
+                if len(edits) > 0 and complete {
+                    let proposal = {"alternatives":[{"edits":edits}]}
+                    let vector = features(proposal,input.task.statement)
+                    let review = weighted_choice(memo,procedure,fact,vector)
+                    choices = choices + [review]
+                    plans = plans + [{"review":review,"proposal":proposal,"candidate":{"diff_text":patch,"touched_files":paths}}]
+                }
+            }
+        }
+    }
+    let selected = rank_choices(memo,choices,input.explore_every)
+    for plan in plans {
+        if plan.review.procedure == selected.procedure {
+            return {"action":"RETAIN_LOCAL","reason":"LOCAL_PROCEDURE","review":selected,"proposal":plan.proposal,"candidate":plan.candidate}
+        }
+    }
+    return empty
+}
+fn transition(input) {
+    assert input.schema == "syn-agent.transition/v2", "input schema"
+    assert type(input.namespace) == "str" and len(input.namespace) > 0 and len(input.namespace) <= 128, "namespace"
+    assert type(input.max_calls) == "int" and input.max_calls >= 1 and input.max_calls <= 3, "call budget"
+    assert input.mode == "BROKER" or input.mode == "LOCAL", "agent execution mode"
+    check_procedures(input.procedures,input.mode)
+    assert type(input.explore_every) == "int" and input.explore_every >= 0 and input.explore_every <= 1000000, "exploration period"
+    let memo = upgrade_memory(input.memory)
+    check_memory(memo,input.namespace)
+    assert type(input.commands) == "list" and type(input.feedback) == "list", "update collections"
+    assert len(input.commands) <= 128 and len(input.feedback) <= 16, "update budget"
+    for feedback in input.feedback { memo = receive_feedback(memo,feedback) }
+    let recalls = []
+    for command in input.commands {
+        assert command.namespace == memo.namespace, "foreign memory command"
+        if command.op == "PUT" { memo = store_fact(memo,command) } else {
+            if command.op == "FORGET" { memo = forget_key(memo,command.key) } else {
+                if command.op == "COMPACT" { memo = compact_key(memo,command.key) } else {
+                    assert command.op == "RECALL", "unknown memory operation"
+                    recalls = recalls + [recall(memo,command)]
+                }
+            }
+        }
+    }
+    let event = input.event
+    assert type(event.step) == "int" and event.step >= 0 and event.step <= input.max_calls, "step budget"
+    let action = "CALL_MODEL"
+    let vector = []
+    let estimate = 0
+    let review = public_review()
+    let decision_id = ""
+    let candidate = {"diff_text":"","touched_files":[]}
+    if input.mode == "LOCAL" {
+        assert event.kind == "BEGIN" or event.kind == "LOCAL_READY", "local transition event"
+        if event.kind == "BEGIN" { memo.round = memo.round + 1 }
+        let planned = plan_local(input,memo)
+        action = planned.action
+        review = planned.review
+        review.reason = planned.reason
+        candidate = planned.candidate
+        if event.kind == "LOCAL_READY" {
+            assert action == "RETAIN_LOCAL" and candidate == event.candidate, "local candidate changed before retention"
+            valid_hash(event.proposal_sha256)
+            vector = features(planned.proposal,input.task.statement)
+            let applicable = []
+            for sample in memo.samples { if sample.task == event.task_sha256 and sample.proposal == event.proposal_sha256 { applicable = applicable + [sample] } }
+            estimate = score(train(applicable),vector)
+            action = "SUBMIT_LOCAL"
+            let recorded_action = "SUBMIT"
+            if estimate < 0 {
+                action = "ABSTAIN"
+                recorded_action = "DECLINE"
+                review.reason = "EXACT_NEGATIVE_EVIDENCE"
+            }
+            decision_id = event.invocation_id + ":" + str(event.step)
+            memo = remember_decision(memo,event,vector,estimate,recorded_action,review)
+        }
+        check_memory(memo,input.namespace)
+        return {"schema":"syn-agent.transition-result/v2","action":action,"features":vector,"score":estimate,"memory":memo,"recalls":recalls,"review":review,"decision_id":decision_id,"candidate":candidate}
+    }
+    if event.kind == "PROPOSAL" {
+        vector = features(event.proposal,event.public_task)
+        valid_vector(vector)
+        review = select_review(memo,event,vector,input.procedures,input.explore_every)
+        // Preserve the exact negative-evidence guard independently of learned
+        // procedure ranking. Selection cannot approve a known failed repeat.
+        let applicable = []
+        for sample in memo.samples {
+            if sample.task == event.task_sha256 and sample.proposal == event.proposal_sha256 { applicable = applicable + [sample] }
+        }
+        estimate = score(train(applicable),vector)
+        action = review.action
+        if estimate < 0 and action == "SUBMIT" {
+            action = "CALL_MODEL"
+            review.reason = "EXACT_NEGATIVE_EVIDENCE"
+        }
+        let recorded_action = "DECLINE"
+        if action == "SUBMIT" { recorded_action = "SUBMIT" }
+        decision_id = event.invocation_id + ":" + str(event.step)
+        memo = remember_decision(memo,event,vector,estimate,recorded_action,review)
+    } else {
+        assert event.kind == "BEGIN" or event.kind == "INVALID" or event.kind == "EMPTY", "event kind"
+        if event.kind == "BEGIN" { memo.round = memo.round + 1 }
+        if event.kind == "EMPTY" { action = "ABSTAIN" }
+    }
+    if action == "CALL_MODEL" and event.step >= input.max_calls { action = "ABSTAIN" }
+    check_memory(memo,input.namespace)
+    return {"schema":"syn-agent.transition-result/v2","action":action,"features":vector, "score":estimate,"memory":memo,"recalls":recalls,"review":review,"decision_id":decision_id}
+}
+print(transition(agent_input))

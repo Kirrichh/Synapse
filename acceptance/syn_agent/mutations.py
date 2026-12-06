@@ -47,7 +47,12 @@ def execute(seed, destination):
         failures = [item for case in cases for item in case.findall("failure")]
         errors = [item for case in cases for item in case.findall("error")]
         skipped = [item for case in cases for item in case.findall("skipped")]
-        matches = [f for f in failures if any(expected in f.get("message", "") for expected in seed["failure"])]
+        # JUnit abbreviates multiline exception messages. Read only the actual
+        # exception lines from the traceback, not assertion text in source
+        # excerpts, which could falsely count an unrelated failure as a kill.
+        actual = {id(f): f.get("message", "") + "\n" + "\n".join(
+            line for line in (f.text or "").splitlines() if line.startswith("E ")) for f in failures}
+        matches = [f for f in failures if any(expected in actual[id(f)] for expected in seed["failure"])]
         if process.returncode == 0 and cases and not failures and not errors and not skipped:
             status, reason = "SURVIVED", "observable contract still passed"
         elif process.returncode == 1 and len(cases) == 1 and len(matches) == len(failures) == 1 and not errors and not skipped:

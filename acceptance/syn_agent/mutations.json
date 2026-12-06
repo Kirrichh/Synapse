@@ -313,6 +313,56 @@
       "failure": [
         "observation frequency replaced normalized value and stable tie breaking"
       ]
+    },
+    {
+      "id": "lexical-normalization",
+      "path": "agent.syn",
+      "before": "for character in lower_text(text) + \" \" {",
+      "after": "for character in text + \" \" {",
+      "case": "acceptance/syn_agent/test_memory_details.py::test_lexical_retrieval_conflict_and_idempotent_compaction",
+      "failure": [
+        "case-normalized Russian retrieval failed"
+      ]
+    },
+    {
+      "id": "fact-idempotence",
+      "path": "agent.syn",
+      "before": "if already { return memo }",
+      "after": "if false { return memo }",
+      "case": "acceptance/syn_agent/test_memory_details.py::test_lexical_retrieval_conflict_and_idempotent_compaction",
+      "failure": [
+        "idempotent fact storage changed logical time"
+      ]
+    },
+    {
+      "id": "episode-effect",
+      "path": "agent.syn",
+      "before": "memo = retain_effect(memo,episode.task,episode.outcome == \"VERIFIED_SUCCESS\",episode.outcome == \"VERIFIED_FAILURE\",episode.outcome == \"PROPOSED\")",
+      "after": "memo = memo",
+      "case": "acceptance/syn_agent/test_memory_details.py::test_bounded_working_history_leaves_only_an_effect_trace",
+      "failure": [
+        "eviction lost its effect trace"
+      ]
+    },
+    {
+      "id": "fact-identity",
+      "path": "agent.syn",
+      "before": "assert fact.key == command.key and fact.value == command.value and fact.source == command.source and fact.replaces == command.replaces, \"identity reused with different fact\"",
+      "after": "assert true, \"mutated fact identity\"",
+      "case": "acceptance/syn_agent/test_memory_details.py::test_immutable_fact_identity_and_forget_tombstone[identity]",
+      "failure": [
+        "immutable fact or forgotten key was revived"
+      ]
+    },
+    {
+      "id": "forget-revival",
+      "path": "agent.syn",
+      "before": "assert not has(memo.forgotten,command.key), \"forgotten key needs a new namespace\"",
+      "after": "memo.forgotten = []",
+      "case": "acceptance/syn_agent/test_memory_details.py::test_immutable_fact_identity_and_forget_tombstone[revival]",
+      "failure": [
+        "immutable fact or forgotten key was revived"
+      ]
     }
   ]
 }

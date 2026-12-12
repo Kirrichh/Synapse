@@ -2,29 +2,23 @@
 // No filesystem, provider or Synapse system-memory access occurs here.
 
 fn item(values, wanted) {
-    let position = 0
-    for value in values {
-        if position == wanted { return value }
-        position = position + 1
-    }
-    assert false, "index outside bounded data"
+    assert wanted >= 0 and wanted < len(values), "index outside bounded data"
+    return values[wanted]
 }
 fn has(values, wanted) {
     for value in values { if value == wanted { return true } }
     return false
 }
 fn lower_text(text) {
+    // Keep the accepted alphabet stable. Full Unicode folding would also
+    // map characters outside the task grammar into valid identifiers.
     let result = ""
-    for character in text {
-        let normalized = character
-        if (character >= "A" and character <= "Z") or (character >= "А" and character <= "Я") or character == "Ё" {
-            let position = 0
-            for upper in "ABCDEFGHIJKLMNOPQRSTUVWXYZАБВГДЕЁЖЗИЙКЛМНОПРСТУФХЦЧШЩЪЫЬЭЮЯ" {
-                if character == upper { normalized = item("abcdefghijklmnopqrstuvwxyzабвгдеёжзийклмнопрстуфхцчшщъыьэюя", position) }
-                position = position + 1
-            }
+    for c in text {
+        if (c >= "A" and c <= "Z") or (c >= "А" and c <= "Я") or c == "Ё" {
+            result = result + lower(c)
+        } else {
+            result = result + c
         }
-        result = result + normalized
     }
     return result
 }
@@ -77,25 +71,13 @@ fn features(proposal, public_task) {
     return [1,one_alternative,one_edit,many_edits,small,deleting,creating,related]
 }
 fn score(weights, vector) {
-    let result = 0
-    let i = 0
-    for weight in weights {
-        result = result + weight * item(vector, i)
-        i = i + 1
-    }
-    return result
+    return dot(weights,vector)
 }
 fn train(samples) {
     let weights = [0,0,0,0,0,0,0,0]
     for sample in samples {
         if sample.label * score(weights, sample.features) <= 0 {
-            let updated = []
-            let i = 0
-            for weight in weights {
-                updated = updated + [max(-4096,min(4096,weight + sample.label * item(sample.features,i)))]
-                i = i + 1
-            }
-            weights = updated
+            weights = clip(vadd(weights,scale(sample.features,sample.label)),-4096,4096)
         }
     }
     return weights
@@ -114,6 +96,17 @@ fn effect_hint(success, failure, unverified) {
     if failure { return "На этом пути уже встречалась преграда; подробности свёрнуты, нужна новая проверка." }
     if success { return "Этот путь однажды оказался проходимым; подробности свёрнуты, нужна новая проверка." }
     return "Здесь остался след, но подтверждённого исхода нет."
+}
+// Inspect optional keys in one pass so new evidence types do not
+// multiply validation fuel for every retained episode and sample.
+fn extension_count(row) {
+    let count = 0
+    for field in row {
+        if field == "basis_keys" or field == "rule" or field == "pattern" or field == "recipe" or field == "list_stage" {
+            count = count + 1
+        }
+    }
+    return count
 }
 fn check_memory(memo, namespace) {
     assert memo.schema == "syn-agent.memory/v3" and len(memo) == 11, "unknown memory schema"
@@ -165,7 +158,7 @@ fn check_memory(memo, namespace) {
     }
     let episode_ids = []
     for episode in memo.episodes {
-        assert type(episode) == "dict" and len(episode) == 13 + int(has(episode,"basis_keys")) + int(has(episode,"rule")), "episode shape"
+        assert type(episode) == "dict" and len(episode) == 13 + extension_count(episode), "episode shape"
         assert not has(episode_ids,episode.id), "duplicate episode"
         episode_ids = episode_ids + [episode.id]
         valid_vector(episode.features)
@@ -180,7 +173,7 @@ fn check_memory(memo, namespace) {
     }
     let sample_ids = []
     for sample in memo.samples {
-        assert type(sample) == "dict" and len(sample) == 10 + int(has(sample,"basis_keys")) + int(has(sample,"rule")), "sample shape"
+        assert type(sample) == "dict" and len(sample) == 10 + extension_count(sample), "sample shape"
         assert not has(sample_ids,sample.id), "duplicate training evidence"
         sample_ids = sample_ids + [sample.id]
         assert type(sample.label) == "int" and (sample.label == 1 or sample.label == -1), "training label"
@@ -428,6 +421,18 @@ fn receive_feedback(memo, feedback) {
         assert has(feedback,"decision"), "source lesson requires a decision-bound observation"
         observation.rule = episode.rule
     }
+    if has(episode,"pattern") {
+        assert has(feedback,"decision"), "pattern needs bound feedback"
+        observation.pattern = episode.pattern
+    }
+    if has(episode,"list_stage") {
+        assert has(feedback,"decision"), "list stage needs bound feedback"
+        observation.list_stage = episode.list_stage
+    }
+    if has(episode,"recipe") {
+        assert has(feedback,"decision"), "recipe needs bound feedback"
+        observation.recipe = episode.recipe
+    }
     if has(episode,"basis_keys") { observation.basis_keys = episode.basis_keys }
     memo.samples = memo.samples + [observation]
     memo.weights = train(memo.samples)
@@ -450,6 +455,9 @@ fn remember_decision(memo, event, vector, estimate, status, review) {
     }
     memo.clock = memo.clock + 1
     let episode = {"id":identity,"task":event.task_sha256,"proposal":event.proposal_sha256, "features":vector,"score":estimate,"decision":status,"outcome":"PROPOSED","source":"","tick":memo.clock, "procedure":review.procedure,"contract":review.contract,"fact_key":review.fact_key,"fact_id":review.fact_id}
+    if has(review,"list_stage") { episode.list_stage = review.list_stage }
+    if has(review,"recipe") { episode.recipe = review.recipe }
+    if has(review,"pattern") { episode.pattern = review.pattern }
     if has(review,"rule") { episode.rule = review.rule }
     if has(review,"basis_keys") { episode.basis_keys = review.basis_keys }
     memo.episodes = kept + [episode]
@@ -460,6 +468,9 @@ fn remember_decision(memo, event, vector, estimate, status, review) {
 // rewrites the model's proposal or extends the broker's public conversation.
 fn check_selection(record, forgotten) {
     validate_rule(record,forgotten)
+    check_pattern(record)
+    check_recipe(record)
+    check_list_stage(record)
     assert type(record.procedure) == "str" and len(record.procedure) > 0 and len(record.procedure) <= 64, "procedure identity"
     if has(record,"basis_keys") {
         assert record.procedure == "public" and type(record.basis_keys) == "list" and len(record.basis_keys) > 0 and len(record.basis_keys) <= 8, "composed review basis"
@@ -536,12 +547,7 @@ fn upgrade_memory(memo) {
 }
 fn ends_with(text, suffix) {
     if len(text) < len(suffix) { return false }
-    let i = len(text) - len(suffix)
-    for character in suffix {
-        if item(text,i) != character { return false }
-        i = i + 1
-    }
-    return true
+    return substring(text,len(text) - len(suffix)) == suffix
 }
 fn check_procedures(procedures, mode) {
     assert type(procedures) == "list" and len(procedures) <= 8, "procedure budget"
@@ -598,6 +604,36 @@ fn rank_choices(memo, candidates, explore_every) {
     }
     return chosen
 }
+// A typed review may compare two single binary expressions. Preserve Python
+// token boundaries and reject calls, extra statements and hidden newlines.
+fn integer_expression(text) {
+    if len(text) > 128 { return "" }
+    for c in text {
+        if not ((c >= "a" and c <= "z") or c == " " or c == "+" or c == "*") { return "" }
+    }
+    for op in ["+","*"] {
+        let parts = split(text,op)
+        if len(parts) == 2 {
+            let left = strip(parts[0])
+            let right = strip(parts[1])
+            if not has(["a","b"],left) or not has(["a","b"],right) { return "" }
+            if left > right { return right + op + left }
+            return left + op + right
+        }
+    }
+    return ""
+}
+fn review_match(edit, expected, wrapped, integers) {
+    let replacement = edit.new
+    if wrapped {
+        if not starts_with(replacement,"return ") { return false }
+        replacement = substring(replacement,7)
+    }
+    if replacement == expected { return true }
+    if not integers { return false }
+    let canonical = integer_expression(expected)
+    return canonical != "" and canonical == integer_expression(replacement)
+}
 fn select_review(memo, event, vector, procedures, explore_every) {
     let chosen = public_review()
     if len(event.proposal.alternatives) != 1 { return chosen }
@@ -605,10 +641,13 @@ fn select_review(memo, event, vector, procedures, explore_every) {
     if len(alternative.edits) != 1 { return chosen }
     let edit = item(alternative.edits,0)
     let task_terms = terms(event.public_task)
+    let description = lower_text(event.public_task)
+    let integers = ends_with(edit.path,".py") and ends_with(description," of two python integers a and b.")
     let candidates = []
     let observations = []
     for procedure in procedures {
-        if overlap(procedure.task_terms,task_terms) == len(procedure.task_terms) and ends_with(edit.path,procedure.path_suffix) and edit.old == procedure.old {
+        let wrapped = edit.old == "return " + procedure.old and ends_with(edit.path,".py")
+        if overlap(procedure.task_terms,task_terms) == len(procedure.task_terms) and ends_with(edit.path,procedure.path_suffix) and (edit.old == procedure.old or wrapped) {
             let recalled = recall(memo,{"key":procedure.memory_key,"text":"","as_of":0,"limit":1})
             observations = observations + [{"procedure":procedure.id,"status":recalled.status,"key":procedure.memory_key}]
             // Unresolved contradictory or compacted local evidence requires a
@@ -623,7 +662,7 @@ fn select_review(memo, event, vector, procedures, explore_every) {
             if recalled.status == "FOUND" {
                 let fact = item(recalled.records,0)
                 let candidate = weighted_choice(memo,procedure,fact,vector)
-                if edit.new != fact.value { candidate.action = "CALL_MODEL" }
+                if not review_match(edit,fact.value,wrapped,integers) { candidate.action = "CALL_MODEL" }
                 candidates = candidates + [candidate]
             }
         }
@@ -634,13 +673,7 @@ fn select_review(memo, event, vector, procedures, explore_every) {
     return chosen
 }
 fn starts_with(text, prefix) {
-    if len(text) < len(prefix) { return false }
-    let i = 0
-    for character in prefix {
-        if item(text,i) != character { return false }
-        i = i + 1
-    }
-    return true
+    return substring(text,0,len(prefix)) == prefix
 }
 fn path_in_scope(path, scopes) {
     if type(path) != "str" or len(path) == 0 or len(path) > 256 or starts_with(path,"/") { return false }
@@ -664,7 +697,7 @@ fn source_materials(input) {
     for source in input.sources {
         if source.role == "REFERENCE" and source.revision == input.task.repository_revision and source.applicability == "UNASSESSED" and path_in_scope(source.path,input.task.allowed_scope) {
             assert type(source.text) == "str" and len(source.text) > 0 and len(source.text) <= 16384, "source text budget"
-            assert ends_with(source.text,input.text_format.line_feed) and not has(source.text,input.text_format.carriage_return), "source line endings"
+            assert ends_with(source.text,input.text_format.line_feed) and not contains(source.text,input.text_format.carriage_return), "source line endings"
             let duplicate = false
             for other in result {
                 if other.path == source.path {
@@ -682,52 +715,21 @@ fn source_materials(input) {
     return result
 }
 fn replace_unique(text, old, replacement) {
-    // Count overlapping occurrences before changing anything. Both matching
-    // and reconstruction are bounded Syn operations over delivered data.
-    let window_text = ""
-    let count = 0
-    let position = 0
-    let location = -1
-    for character in text {
-        window_text = window_text + character
-        if len(window_text) > len(old) {
-            let suffix = ""
-            let i = 0
-            for pending in window_text {
-                if i > 0 { suffix = suffix + pending }
-                i = i + 1
-            }
-            window_text = suffix
-        }
-        if window_text == old {
-            count = count + 1
-            location = position + 1 - len(old)
-        }
-        position = position + 1
-    }
-    if count != 1 { return {"text":text,"count":count} }
-    let result = ""
-    position = 0
-    for character in text {
-        if position == location { result = result + replacement }
-        if position < location or position >= location + len(old) { result = result + character }
-        position = position + 1
-    }
-    return {"text":result,"count":count}
+    // Callers distinguish absent, unique and ambiguous. Search one code
+    // point after the first start to catch overlaps such as aa in aaa.
+    assert len(old) > 0, "empty match"
+    let first = find(text,old)
+    if first < 0 { return {"text":text,"count":0} }
+    if contains(substring(text,first + 1),old) { return {"text":text,"count":2} }
+    return {"text":replace(text,old,replacement),"count":1}
 }
 fn diff_body(text, marker, line_feed) {
-    let result = marker
-    let lines = 0
-    let current = ""
-    for character in text {
-        current = current + character
-        if character == line_feed {
-            result = result + current
-            current = marker
-            lines = lines + 1
-        }
-    }
-    return {"text":result,"lines":lines}
+    let parts = split(text,line_feed)
+    let lines = len(parts) - 1
+    if lines == 0 { return {"text":marker,"lines":0} }
+    let complete = len(text) - len(parts[lines]) - len(line_feed)
+    let body = replace(substring(text,0,complete),line_feed,line_feed + marker)
+    return {"text":marker + body + line_feed,"lines":lines}
 }
 fn local_diff(path, original, rewritten, lf) {
     let before = diff_body(original,"-",lf)
@@ -776,9 +778,10 @@ fn study_example(text) {
     if len(values) != 3 { return [] }
     return values
 }
-fn study_lesson(text, allowed_symbols, line_feed) {
+fn study_lesson(text, allowed_symbols, line_feed, statement, path) {
     let absent = {"reason":"NO_STUDY_LESSON"}
     let invalid = {"reason":"INVALID_STUDY_LESSON"}
+    let outside = false
     let active = false
     let completed = false
     let name = ""
@@ -789,6 +792,7 @@ fn study_lesson(text, allowed_symbols, line_feed) {
     let line = ""
     for character in text {
         if character == line_feed {
+            if not active and starts_with(line,"#") and not starts_with(line,"# syn-study ") { outside = true }
             if starts_with(line,"# syn-study ") {
                 if active or completed { return invalid }
                 let index = 0
@@ -838,7 +842,18 @@ fn study_lesson(text, allowed_symbols, line_feed) {
         } else { line = line + character }
     }
     if not active and not completed { return absent }
-    if active or mode == "" or len(hints) == 0 or len(examples) < 3 { return invalid }
+    if outside or active or mode == "" or len(examples) < 3 { return invalid }
+    if len(hints) == 0 {
+        let request = "Implement " + name + " in " + path + " from polynomial examples using a, b, 1 and +, -, * at depth <= 2."
+        let composition = "Implement " + name + " in " + path + " from verified polynomial templates with arguments at depth <= 1."
+        let hierarchy = "Implement " + name + " in " + path + " from verified polynomial fragments at depth <= 3."
+        let broad = "Implement " + name + " in " + path + " from polynomial examples using a, b, 1 and +, -, * at depth <= 3."
+        if (statement != request and statement != composition and statement != hierarchy and statement != broad) or mode != "# inputs: nonnegative" { return invalid }
+        if statement == composition or statement == hierarchy or statement == broad {
+            for row in examples { if row[0] < 0 or row[1] < 0 { return invalid } }
+            return {"reason":"STUDY_LESSON","name":name,"hints":[],"examples":examples,"compose":true,"hierarchy":statement == hierarchy,"broad":statement == broad}
+        }
+    }
     let signed = mode == "# inputs: signed"
     if not signed {
         for data in examples {
@@ -904,65 +919,107 @@ fn recurrence_at(words, phrase, at) {
 fn recurrence_letter(word) {
     return len(word) == 1 and word >= "a" and word <= "z"
 }
+// Admit one complete task and at most one result transformation. Free text
+// after a recognized prefix is not proof that the rest is descriptive.
+fn recurrence_scale(tail) {
+    if tail == "" { return 1 }
+    if not starts_with(tail," ") { return 0 }
+    let clause = substring(tail,1)
+    for noun in ["the result","the output","the value"] {
+        if clause == "double " + noun or clause == "multiply " + noun + " by two" { return 2 }
+        if clause == "triple " + noun or clause == "multiply " + noun + " by three" { return 3 }
+        if clause == "negate " + noun { return -1 }
+    }
+    // Closed purpose and provenance clauses carry no mathematical obligations.
+    for prefix in ["for ","used for ","this module is used for "] {
+        if starts_with(clause,prefix) {
+            let topic = substring(clause,len(prefix))
+            if has(["forecasting","reporting","the quarterly report","the annual report","the monthly report"],topic) { return 1 }
+        }
+    }
+    for subject in ["this module","this independent module","this function"] {
+        if clause == subject + " is used by a different caller" { return 1 }
+    }
+    return 0
+}
 fn recurrence_task(statement, path) {
     let absent = {"ok":false}
     if len(statement) > 512 { return absent }
-    let words = recurrence_tokens(statement,false)
-    if len(words) < 10 { return absent }
-    let name = item(words,1)
-    if len(name) < 3 or len(name) > 64 or not recurrence_letter(item(name,0)) { return absent }
-    // Preserve punctuation until the entire mathematical clause has matched.
-    let prefix = "implement " + name + " in " + path + " to return term b"
     let text = lower_text(statement)
+    if ends_with(text,".") or ends_with(text,"!") {
+        text = substring(text,0,len(text)-1)
+    }
+    // Normalize only full, domain-qualified power requests.
+    let localized = "в " + path + " реализуй "
+    if starts_with(text,localized) {
+        let rest = substring(text,len(localized))
+        let symbol = split(rest,",")[0]
+        if rest != symbol + ", вычисляющую a в степени b для неотрицательных целых a и b" { return absent }
+        text = "implement " + symbol + " in " + path + " to return a to the power b for nonnegative integers a and b"
+    }
+    let front = "in " + path + ", implement "
+    if starts_with(text,front) {
+        let rest = substring(text,len(front))
+        let symbol = split(rest," ")[0]
+        text = "implement " + symbol + " in " + path + substring(rest,len(symbol))
+    }
+    let words = split(text," ")
+    if len(words) < 5 or words[0] != "implement" { return absent }
+    let name = words[1]
+    if len(name) < 3 or len(name) > 64 { return absent }
+    if not recurrence_letter(name[0]) { return absent }
+    for c in name {
+        if not (recurrence_letter(c) or (c >= "0" and c <= "9") or c == "_") { return absent }
+    }
+    let prefix = "implement " + name + " in " + path + " to "
     if not starts_with(text,prefix) { return absent }
+    text = substring(text,len(prefix))
+    for verb in ["return ","calculate ","compute "] {
+        for power in ["a to the power b","the b-th power of a","a raised to the power b"] {
+            if text == verb + power + " for nonnegative integers a and b" {
+                return {"ok":true,"name":name,"seed":1,"update":"multiply","index":0,"scale":1}
+            }
+        }
+    }
+    if not starts_with(text,"return term b") { return absent }
+    text = substring(text,len("return term b"))
     let index = -1
     for base in ["zero","one","0","1"] {
         for suffix in ["-indexed","-based"] {
-            let marked = prefix + " (" + base + suffix + ")"
+            let marked = " (" + base + suffix + ")"
             if starts_with(text,marked) {
-                prefix = marked
+                if index != -1 { return absent }
+                text = substring(text,len(marked))
                 index = 0
                 if base == "one" or base == "1" { index = 1 }
             }
         }
     }
-    prefix = prefix + " of the sequence with first term "
-    for seed in [0,1] {
-        for role in ["common ratio","common difference","parameter"] {
-            let clause = prefix + str(seed) + " and " + role + " a, for nonnegative integers a and b."
-            let tail = ""
-            if starts_with(text,clause) {
-                let at = 0
-                for c in text {
-                    if at >= len(clause) { tail = tail + c }
-                    at = at + 1
-                }
-                if starts_with(tail," require b >= 1.") {
-                    if index == 0 { return absent }
-                    index = 1
-                    let rest = ""
-                    at = 0
-                    for c in tail {
-                        if at >= len(" require b >= 1.") { rest = rest + c }
-                        at = at + 1
-                    }
-                    tail = rest
-                }
-                // Descriptive context may follow a complete task. Reject any
-                // extra numbers, qualifiers, punctuation or domain changes.
-                if tail != "" {
-                    if not starts_with(tail," ") or not ends_with(tail,".") { return absent }
-                    for c in tail {
-                        if not ((c >= "a" and c <= "z") or c == " " or c == ".") { return absent }
-                    }
-                    for word in recurrence_tokens(tail,false) {
-                        if has(["term","sequence","ratio","difference","index","indexed","based","zero","one","not","except","return","instead","must","only","without","never","b","negative","positive","multiply","add","subtract","divide","plus","minus","start","initial","first"],word) { return absent }
+    for initial in ["first term","initial value"] {
+        let head = " of the sequence with " + initial + " "
+        if starts_with(text,head) {
+            for seed in [0,1] {
+                for role in ["common ratio","common difference","parameter"] {
+                    let clause = head + str(seed) + " and " + role + " a, for nonnegative integers a and b"
+                    if starts_with(text,clause) {
+                        let tail = substring(text,len(clause))
+                        if starts_with(tail,". require b >= 1") {
+                            if index == 0 { return absent }
+                            index = 1
+                            tail = substring(tail,len(". require b >= 1"))
+                        }
+                        if tail != "" {
+                            if not starts_with(tail,". ") { return absent }
+                            tail = substring(tail,1)
+                        }
+                        let scale = recurrence_scale(tail)
+                        if scale == 0 { return absent }
+                        let op = ""
+                        if role == "common ratio" { op = "multiply" }
+                        if role == "common difference" { op = "add" }
+                        return {"ok":true,"name":name,"seed":seed,"update":op,"index":index,"scale":scale}
                     }
                 }
-                let op = ""
-                if role == "common ratio" { op = "multiply" }
-                if role == "common difference" { op = "add" }
-                return {"ok":true,"name":name,"seed":seed,"update":op,"index":index}
             }
         }
     }
@@ -1009,10 +1066,19 @@ fn recurrence_equation(line) {
     return {"update":update,"index":int(initial_index),"seed":seed}
 }
 fn recurrence_sentence(line) {
-    for c in lower_text(line) {
+    let sentence = strip(lower_text(line))
+    if starts_with(sentence,"# ") { sentence = substring(sentence,2) }
+    if contains(sentence,"#") { return {} }
+    for base in ["one","zero","1","0"] {
+        if sentence == "use " + base + "-based indexing" or sentence == "use " + base + "-indexed terms" {
+            if base == "one" or base == "1" { return {"index":1} }
+            return {"index":0}
+        }
+    }
+    for c in sentence {
         if not ((c >= "a" and c <= "z") or c == "0" or c == "1" or c == " " or c == "#") { return {} }
     }
-    let words = recurrence_tokens(line,false)
+    let words = recurrence_tokens(sentence,false)
     let text = ""
     for word in words { text = text + word + " " }
     // Match complete positive clauses, not the occurrence of a keyword.
@@ -1031,24 +1097,21 @@ fn recurrence_sentence(line) {
 // The supported module consists of comment lines and one exact stub.
 // Any other Python syntax (including triple-quoted strings) is outside scope.
 fn stub_document(text, name, lf) {
-    let line = ""
+    if not ends_with(text,lf) { return false }
     let phase = 0
-    for c in text {
-        if c != lf { line = line + c } else {
-            if phase == 1 {
-                if line != "    raise NotImplementedError" { return false }
-                phase = 2
+    for line in split(text,lf) {
+        if phase == 1 {
+            if line != "    raise NotImplementedError" { return false }
+            phase = 2
+        } else {
+            if phase == 0 and line == "def " + name + "(a, b):" {
+                phase = 1
             } else {
-                if phase == 0 and line == "def " + name + "(a, b):" {
-                    phase = 1
-                } else {
-                    if line != "" and not starts_with(line,"#") { return false }
-                }
+                if line != "" and not starts_with(line,"#") { return false }
             }
-            line = ""
         }
     }
-    return phase == 2 and line == ""
+    return phase == 2
 }
 fn recurrence_key(rule) {
     return "recurrence." + rule.update + "." + str(rule.index) + "." + str(rule.seed)
@@ -1100,8 +1163,8 @@ fn recurrence_document(text, task, path, lf, memo) {
     let number = 0
     let partial = {}
     let partial_line = 0
-    let described = false
-    let invalid_context = false
+    // Every nonempty source clause must be explained before applying a
+    // rule. Unknown syntax must never turn into absence of evidence.
     for c in text {
         if c != lf { line = line + c } else {
             number = number + 1
@@ -1132,10 +1195,7 @@ fn recurrence_document(text, task, path, lf, memo) {
                                     partial = {}
                                 }
                             } else {
-                                let tokens = recurrence_tokens(clause,false)
-                                if len(tokens) > 0 and len(partial) > 0 { return absent }
-                                if has(tokens,"not") or has(tokens,"never") or has(tokens,"incorrect") or has(tokens,"ignore") or has(clause,"¬") { invalid_context = true }
-                                if has(tokens,"term") or has(tokens,"sequence") or has(tokens,"index") or has(tokens,"ratio") or has(tokens,"difference") { described = true }
+                                if strip(clause) != "" { return conflict }
                             }
                             clause = ""
                         }
@@ -1145,13 +1205,13 @@ fn recurrence_document(text, task, path, lf, memo) {
             line = ""
         }
     }
-    if invalid_context { return absent }
     if len(partial) > 0 {
-        if len(records) > 0 { return conflict }
-        return absent
+        if len(records) > 0 or not has(partial,"index") { return conflict }
+        if task.index != -1 and task.index != partial.index { return conflict }
+        // An index alone may narrow recall but cannot teach a new rule.
+        task.index = partial.index
     }
     if len(records) == 0 {
-        if described { return absent }
         return recall_rule(memo,task)
     }
     let first = item(records,0).rule
@@ -1169,7 +1229,23 @@ fn recurrence_document(text, task, path, lf, memo) {
     let evidence = {"kind":"source_recurrence","path":path,"lines":witnesses,"base_index":first.index,"initial_value":task.seed,"operation":first.update,"parameter":"a","index_argument":"b"}
     return {"reason":"STUDY_LESSON","name":task.name,"signed":false,"hints":[first.update,"decrement"],"examples":[],"rule":rule,"observations":[evidence]}
 }
-fn study_body(candidate, signed, offset, lf) {
+// Challenge the loop with independently derived boundary values. A source
+// formula and a recalled rule must satisfy the same contract before rendering.
+fn recurrence_checks(candidate, rule, scale) {
+    if not has([1,2,3,-1],scale) { return false }
+    let checks = []
+    for a in [0,2] {
+        let first = rule.seed + a
+        let second = rule.seed + 2 * a
+        if rule.update == "multiply" {
+            first = rule.seed * a
+            second = rule.seed * a * a
+        }
+        checks = checks + [[a,0,rule.seed],[a,1,first],[a,2,second]]
+    }
+    return study_fits(candidate,checks,false)
+}
+fn study_body(candidate, signed, offset, scale, lf) {
     let start = str(candidate.seed)
     if candidate.seed == -1 { start = "a" }
     let update = "y"
@@ -1186,7 +1262,1394 @@ fn study_body(candidate, signed, offset, lf) {
         preamble = "    if a < 0 or b < 1:" + lf + "        raise ValueError" + lf
         counter = "b - 1"
     }
-    return preamble + "    x, y = " + start + ", " + counter + lf + "    while y > 0:" + lf + "        x, y = " + update + ", " + reduce + lf + "    return x" + lf
+    let result = "x"
+    if scale != 1 { result = "x * " + str(scale) }
+    return preamble + "    x, y = " + start + ", " + counter + lf + "    while y > 0:" + lf + "        x, y = " + update + ", " + reduce + lf + "    return " + result + lf
+}
+// A finite polynomial grammar over the nonnegative integers. Each intermediate
+// is a leaf or a pair of leaves. A root may combine any two intermediates.
+// Keep arithmetic isolated from rendering. No lesson text becomes an operator.
+fn poly_value(op, x, y) {
+    if op == "+" { return x + y }
+    if op == "-" { return x - y }
+    assert op == "*", "polynomial operator"
+    return x * y
+}
+fn poly_vector(op, left, right) {
+    if op == "+" { return vadd(left,right) }
+    if op == "-" { return vsub(left,right) }
+    assert op == "*", "vector operator"
+    return vmul(left,right)
+}
+fn poly_matches(op, left, right, examples) {
+    for i in range(len(examples)) {
+        if poly_value(op,left[i],right[i]) != examples[i][2] { return false }
+    }
+    return true
+}
+fn poly_terms(points) {
+    let xs = []
+    let ys = []
+    let ones = []
+    for p in points {
+        xs = xs + [p[0]]
+        ys = ys + [p[1]]
+        ones = ones + [1]
+    }
+    let leaves = [{"code":"a","node":["id","a","a"],"values":xs},{"code":"b","node":["id","b","b"],"values":ys},{"code":"1","node":["id","1","1"],"values":ones}]
+    let variants = leaves
+    let known = [xs,ys,ones]
+    for left in leaves {
+        for right in leaves {
+            for op in ["+","-","*"] {
+                let values = poly_vector(op,left.values,right.values)
+                if not has(known,values) {
+                    let code = "(" + left.code + " " + op + " " + right.code + ")"
+                    variants = variants + [{"code":code,"values":values,"node":[op,left.code,right.code]}]
+                    known = known + [values]
+                }
+            }
+        }
+    }
+    return variants
+}
+fn poly_disagreement(points,best,code,signature,values) {
+    for i in range(len(points)) {
+        if values[i] != signature[i] {
+            let witness = {"kind":"distinguishing_input","a":points[i][0],"b":points[i][1],"first":best,"second":code,"first_value":signature[i],"second_value":values[i]}
+            return {"reason":"AMBIGUOUS_POLYNOMIAL","observations":[witness]}
+        }
+    }
+    assert false, "unequal signatures without witness"
+}
+// Canonicalize a two-variable expression by first use. A second solution
+// with exchanged variable roles witnesses the same parameterized tree.
+fn poly_slot(name, first) {
+    if name == "1" { return 2 }
+    if name == first { return 0 }
+    return 1
+}
+fn poly_pattern(op, left, right, code) {
+    if not contains(code,"a") or not contains(code,"b") or len(code) <= 7 { return {} }
+    let first = "a"
+    if find(code,"b") < find(code,"a") { first = "b" }
+    let tree = [op]
+    for node in [left,right] {
+        tree = tree + [[node[0],poly_slot(node[1],first),poly_slot(node[2],first)]]
+    }
+    return {"schema":"poly.pattern/v1","tree":tree,"first":first}
+}
+fn check_pattern(record) {
+    if not has(record,"pattern") { return true }
+    assert record.procedure == "public" and not has(record,"rule") and not has(record,"basis_keys"), "pattern ownership"
+    let p = record.pattern
+    assert type(p) == "dict" and len(p) == 3 and p.schema == "poly.pattern/v1" and has(["a","b"],p.first), "pattern shape"
+    let tree = p.tree
+    assert type(tree) == "list" and len(tree) == 3 and has(["+","-","*"],tree[0]), "pattern root"
+    let seen = []
+    let compound = false
+    for branch in [tree[1],tree[2]] {
+        assert type(branch) == "list" and len(branch) == 3 and has(["id","+","-","*"],branch[0]), "pattern branch"
+        if branch[0] == "id" {
+            assert branch[1] == branch[2], "identity slot"
+        } else { compound = true }
+        for slot in [branch[1],branch[2]] {
+            assert type(slot) == "int" and slot >= 0 and slot <= 2, "pattern slot"
+            if slot != 2 and not has(seen,slot) { seen = seen + [slot] }
+        }
+    }
+    assert compound and seen == [0,1], "two independent slots required"
+    return true
+}
+// Derive the library from retained evidence. No cached skill can survive
+// forgetting, evade a negative label or become its own training example.
+fn poly_library(memo) {
+    let groups = []
+    for sample in memo.samples {
+        if has(sample,"pattern") {
+            let group = {}
+            for entry in groups {
+                if entry.tree == sample.pattern.tree { group = entry }
+            }
+            if len(group) == 0 {
+                group = {"tree":sample.pattern.tree,"blocked":false,"support":[]}
+                groups = groups + [group]
+            }
+            if sample.label < 0 { group.blocked = true }
+            for trace in memo.traces {
+                if trace.key == sample.task { group.blocked = true }
+            }
+            group.support = group.support + [sample]
+        }
+    }
+    let library = []
+    for group in groups {
+        if not group.blocked {
+            let selected = {}
+            for x in group.support {
+                for y in group.support {
+                    if x.pattern.first == "a" and y.pattern.first == "b" and x.task != y.task and x.proposal != y.proposal and x.source != y.source {
+                        selected = {"tree":group.tree,"keys":[x.task,y.task],"refs":[x.source,y.source]}
+                    }
+                }
+            }
+            if len(selected) > 0 { library = library + [selected] }
+        }
+    }
+    return library
+}
+fn poly_branch(node, arguments) {
+    let x = arguments[node[1]]
+    if node[0] == "id" { return x }
+    let y = arguments[node[2]]
+    return {"code":"(" + x.code + " " + node[0] + " " + y.code + ")","values":poly_vector(node[0],x.values,y.values)}
+}
+fn poly_compose(examples, memo) {
+    let library = poly_library(memo)
+    if len(library) == 0 { return {"reason":"NO_VERIFIED_PATTERN","observations":[]} }
+    if len(library) > 4 { return {"reason":"PATTERN_SEARCH_LIMIT","observations":[]} }
+    // Substituting depth-one arguments into a depth-two tree gives degree
+    // at most eight in each variable. Compare all fits on a 9 by 9 grid.
+    let points = examples
+    for a in range(9) {
+        for b in range(9) { points = points + [[a,b]] }
+    }
+    let terms = poly_terms(points)
+    let best = ""
+    let signature = []
+    let chosen = {}
+    for skill in library {
+        let tree = skill.tree
+        for x in terms {
+            for y in terms {
+                let arguments = [x,y,terms[2]]
+                let left = poly_branch(tree[1],arguments)
+                let right = poly_branch(tree[2],arguments)
+                if poly_matches(tree[0],left.values,right.values,examples) {
+                    let values = poly_vector(tree[0],left.values,right.values)
+                    let code = "(" + left.code + " " + tree[0] + " " + right.code + ")"
+                    if best != "" and values != signature {
+                        return poly_disagreement(points,best,code,signature,values)
+                    }
+                    if best == "" or len(code) < len(best) {
+                        best = code
+                        signature = values
+                        chosen = skill
+                    }
+                }
+            }
+        }
+    }
+    if best == "" { return {"reason":"NO_COMPOSITION_FIT","observations":[]} }
+    let evidence = {"kind":"verified_composition","tree":chosen.tree,"expression":best,"evidence_refs":chosen.refs}
+    return {"reason":"LOCAL_POLYNOMIAL_COMPOSITION","expression":best,"keys":chosen.keys,"observations":[evidence]}
+}
+// Abstract a proper subtree by local first use. Equal slots stay tied.
+// A root and its sibling are context, not part of the shared operation.
+fn shared_node(branch) {
+    if branch[0] == "id" { return [] }
+    let slots = []
+    let node = [branch[0]]
+    for arg in [branch[1],branch[2]] {
+        if arg == 2 { node = node + [2] } else {
+            if not has(slots,arg) { slots = slots + [arg] }
+            node = node + [int(arg != slots[0])]
+        }
+    }
+    if len(slots) == 0 or (branch[0] == "-" and branch[1] == branch[2]) { return [] }
+    return node
+}
+fn check_recipe(record) {
+    if not has(record,"recipe") { return true }
+    assert record.procedure == "public" and has(record,"basis_keys") and len(record.basis_keys) == 2 and not has(record,"pattern") and not has(record,"rule"), "recipe ownership"
+    let r = record.recipe
+    assert type(r) == "dict" and len(r) == 5 and r.schema == "poly.recipe/v1", "recipe schema"
+    assert type(r.fragment) == "list" and len(r.fragment) == 3 and has(["+","-","*"],r.fragment[0]), "fragment operator"
+    for s in [r.fragment[1],r.fragment[2]] { assert type(s) == "int" and s >= 0 and s <= 2, "fragment slot" }
+    assert shared_node(r.fragment) == r.fragment, "noncanonical fragment"
+    assert has(["+","-","*"],r.op) and type(r.reverse) == "bool" and (not r.reverse or r.op == "-"), "recipe operator"
+    assert type(r.arg) == "int" and (r.arg == 1 or (r.arg == 0 and has(r.fragment,1))), "recipe arguments"
+    for k in record.basis_keys { valid_hash(k) }
+    return true
+}
+fn live_lesson(row, memo) {
+    if row.label < 0 { return false }
+    for trace in memo.traces { if trace.key == row.task { return false } }
+    return true
+}
+fn independent_lesson(x, y) {
+    return x.task != y.task and x.proposal != y.proposal and x.source != y.source
+}
+// Each level doubles the maximum degree. Two depth-three polynomials
+// agree identically iff they agree on the 9 x 9 grid (root bound twice).
+// Example values precede that grid so they cannot replace any witness.
+fn search_points(examples) {
+    let points = examples
+    for a in range(9) {
+        for b in range(9) { points = points + [[a,b]] }
+    }
+    return points
+}
+// Group by full vectors, then code length, then insertion order. Retain
+// all decompositions separately for semantic fragment discovery.
+fn depth_two(terms) {
+    let structures = []
+    let order = []
+    for left in terms {
+        for right in terms {
+            for op in ["+","-","*"] {
+                if op == "-" or left.code <= right.code {
+                    let term = join_term(op,left,right)
+                    if op == "*" and left.code == "1" { term.code = right.code }
+                    if op == "*" and right.code == "1" { term.code = left.code }
+                    order = order + [[term.values,len(term.code),len(structures)]]
+                    structures = structures + [{"term":term,"branches":[left.node,right.node]}]
+                }
+            }
+        }
+    }
+    let pool = []
+    let last = []
+    for entry in sorted(order) {
+        if entry[0] != last {
+            last = entry[0]
+            pool = pool + [structures[entry[2]].term]
+        }
+    }
+    return {"pool":pool,"structures":structures}
+}
+// Reconstruct a validated source in canonical slot order. Keep only
+// equivalent decompositions no larger than the original. Never admit
+// one source twice merely because it has multiple representations.
+fn semantic_nodes(tree, terms, structures) {
+    let left = poly_branch(tree[1],terms)
+    let right = poly_branch(tree[2],terms)
+    let original = join_term(tree[0],left,right)
+    let nodes = []
+    for choice in structures {
+        if choice.term.values == original.values and len(choice.term.code) <= len(original.code) {
+            for branch in choice.branches {
+                let node = shared_node([branch[0],poly_slot(branch[1],"a"),poly_slot(branch[2],"a")])
+                if len(node) > 0 and not has(nodes,node) { nodes = nodes + [node] }
+            }
+        }
+    }
+    return nodes
+}
+// For a fixed example, a +, - or * root fixes the required value of
+// the right child. Sort the requirements together with the actual
+// values. A zero product has a zero factor, which can be put on the right.
+fn root_index(pool, pivot, label) {
+    let entries = []
+    for i in range(len(pool)) {
+        let v = pool[i].values[pivot]
+        entries = entries + [[v,0,i,""],[label-v,1,i,"+"],[v-label,1,i,"-"]]
+        if label == 0 {
+            entries = entries + [[0,1,i,"*"]]
+        } else {
+            if v != 0 {
+                if label % v == 0 {
+                    // Both the dividend and any nonzero integral quotient
+                    // have magnitude <= 256, so this conversion is exact.
+                    entries = entries + [[int(label / v),1,i,"*"]]
+                }
+            }
+        }
+    }
+    return sorted(entries)
+}
+// A partial search may justify a question but never a solution. Every
+// depth-three expression on 0..2 has magnitude <= 2^8. This guarantee
+// covers even the candidates not visited before the materialization cap.
+fn partial_probe(terms, start) {
+    if start >= 8 { return {"reason":"EXAMPLE_LIMIT","observations":[]} }
+    let first = terms[0]
+    for x in [2,1,0] {
+        for y in [2,1,0] {
+            let at = start + 9 * x + y
+            for other in terms {
+                if first.values[at] != other.values[at] {
+                    let ask = {"kind":"next_experiment","a":x,"b":y,"partial":true}
+                    let pair = {"kind":"counterexample","a":x,"b":y,"first":first.code,"second":other.code,"first_value":first.values[at],"second_value":other.values[at],"partial":true}
+                    return {"reason":"NEED_EXPERIMENT","observations":[ask,pair]}
+                }
+            }
+        }
+    }
+    return {"reason":"WIDE_SEARCH_LIMIT","observations":[]}
+}
+fn wide_fits(examples, pool) {
+    let pivot = 0
+    for i in range(len(examples)) {
+        if abs(examples[i][2]) > abs(examples[pivot][2]) { pivot = i }
+    }
+    let entries = root_index(pool,pivot,examples[pivot][2])
+    let previous = []
+    let bucket = []
+    let terms = []
+    let order = []
+    for entry in entries {
+        if previous != entry[0] {
+            previous = entry[0]
+            bucket = []
+        }
+        if entry[1] == 0 {
+            bucket = bucket + [pool[entry[2]]]
+        } else {
+            let left = pool[entry[2]]
+            let op = entry[3]
+            for right in bucket {
+                if poly_matches(op,left.values,right.values,examples) {
+                    let candidate = join_term(op,left,right)
+                    if op == "*" and left.code == "1" { candidate.code = right.code }
+                    if op == "*" and right.code == "1" { candidate.code = left.code }
+                    order = order + [[candidate.values,len(candidate.code),len(terms)]]
+                    terms = terms + [candidate]
+                    // Never accept a singleton on a truncated search.
+                    if len(terms) >= 2048 { return {"complete":false,"refusal":partial_probe(terms,len(examples))} }
+                }
+            }
+        }
+    }
+    let fits = []
+    let last = []
+    for entry in sorted(order) {
+        if last != entry[0] {
+            last = entry[0]
+            fits = fits + [{"term":terms[entry[2]]}]
+        }
+    }
+    return {"complete":true,"fits":fits}
+}
+fn challenge(examples, points, pool, preferred) {
+    let search = wide_fits(examples,pool)
+    if not search.complete { return search.refusal }
+    let fits = search.fits
+    if len(fits) == 0 { return {"reason":"NO_WIDE_FIT","observations":[]} }
+    let first = fits[0].term
+    if len(preferred) > 0 { first = preferred }
+    if len(fits) == 1 {
+        assert first.values == fits[0].term.values, "narrow solution outside full grammar"
+        let proof = {"kind":"depth_three_unique","intermediates":len(pool),"expression":first.code}
+        return {"reason":"LOCAL_WIDE_SYNTHESIS","expression":first.code,"observations":[proof],"pattern":{}}
+    }
+    let result = next_probe(fits,points,len(examples))
+    // Preserve a concrete conflicting pair even when the input or
+    // example budget prevents another question.
+    let index = len(examples)
+    if result.reason == "NEED_EXPERIMENT" {
+        let request = result.observations[0]
+        index = index + 9 * request.a + request.b
+    } else {
+        let other = fits[0].term
+        if other.values == first.values { other = fits[1].term }
+        while first.values[index] == other.values[index] { index = index + 1 }
+    }
+    let shorter = 10000
+    let best = {}
+    for f in fits {
+        if f.term.values[index] != first.values[index] and len(f.term.code) < shorter {
+            shorter = len(f.term.code)
+            best = {"kind":"counterexample","a":points[index][0],"b":points[index][1],"first":first.code,"second":f.term.code,"first_value":first.values[index],"second_value":f.term.values[index],"hypotheses":len(fits)}
+        }
+    }
+    assert len(best) > 0, "missing counterexample"
+    result.observations = result.observations + [best]
+    return result
+}
+fn wide_search(examples) {
+    let points = search_points(examples)
+    let catalogue = depth_two(poly_terms(points))
+    return challenge(examples,points,catalogue.pool,{})
+}
+fn shared_library(memo, terms, structures) {
+    let groups = []
+    for row in memo.samples {
+        if has(row,"pattern") {
+            let tree = row.pattern.tree
+            for node in semantic_nodes(tree,terms,structures) {
+                let group = {}
+                for g in groups { if g.node == node { group = g } }
+                if len(group) == 0 {
+                    group = {"node":node,"rows":[],"blocked":false}
+                    groups = groups + [group]
+                }
+                if row.label < 0 { group.blocked = true }
+                if live_lesson(row,memo) { group.rows = group.rows + [row] }
+            }
+        }
+    }
+    let fragments = []
+    for g in groups {
+        if not g.blocked {
+            let pair = []
+            for x in g.rows {
+                for y in g.rows {
+                    if len(pair) == 0 and x.pattern.tree[0] != y.pattern.tree[0] and independent_lesson(x,y) {
+                        pair = [x,y]
+                    }
+                }
+            }
+            if len(pair) > 0 { fragments = fragments + [{"node":g.node,"pair":pair,"rows":g.rows}] }
+        }
+    }
+    return fragments
+}
+// Reconstruct both parents for a verified intermediate. The two task
+// keys must still resolve to independently supported, different roots.
+fn recipe_parents(skill, row) {
+    let parents = []
+    for k in row.basis_keys {
+        let found = []
+        for source in skill.rows {
+            if source.task == k and independent_lesson(row,source) { found = found + [source] }
+        }
+        if len(found) != 1 { return [] }
+        parents = parents + found
+    }
+    if not independent_lesson(parents[0],parents[1]) or parents[0].pattern.tree[0] == parents[1].pattern.tree[0] { return [] }
+    return parents
+}
+fn recipe_veto(memo, recipe) {
+    for s in memo.samples {
+        if has(s,"recipe") and s.recipe == recipe and s.label < 0 { return true }
+    }
+    return false
+}
+fn join_term(op, left, right) {
+    return {"code":"(" + left.code + " " + op + " " + right.code + ")","values":poly_vector(op,left.values,right.values)}
+}
+fn apply_recipe(r, args) {
+    let part = poly_branch(r.fragment,args)
+    let other = args[r.arg]
+    if r.reverse { return join_term(r.op,other,part) }
+    return join_term(r.op,part,other)
+}
+// One vote per distinct polynomial. A grid of nine values per variable
+// separates every candidate (degree <= 6). No target labels on the grid.
+fn keep_fit(fits, term, examples, recipe, layer, sources) {
+    for i in range(len(examples)) {
+        if term.values[i] != examples[i][2] { return fits }
+    }
+    for fit in fits { if term.values == fit.term.values { return fits } }
+    return fits + [{"term":term,"recipe":recipe,"layer":layer,"sources":sources}]
+}
+fn explore_recipes(skill, fits, args, examples, memo) {
+    for op in ["+","-","*"] {
+        for arg in [0,1] {
+            if arg == 1 or has(skill.node,1) {
+                for reverse in [false,true] {
+                    if not reverse or op == "-" {
+                        let r = {"schema":"poly.recipe/v1","fragment":skill.node,"op":op,"arg":arg,"reverse":reverse}
+                        if not recipe_veto(memo,r) {
+                            fits = keep_fit(fits,apply_recipe(r,args),examples,r,"combine",skill.pair)
+                        }
+                    }
+                }
+            }
+        }
+    }
+    return fits
+}
+fn extend_recipe(row, parents, fits, args, examples) {
+    let r = row.recipe
+    let part = poly_branch(r.fragment,args)
+    let compound = apply_recipe(r,args)
+    let sources = parents + [row]
+    let outer = poly_branch(r.fragment,[compound,args[1],args[2]])
+    fits = keep_fit(fits,outer,examples,r,"outer",sources)
+    let left = apply_recipe(r,[part,args[1],args[2]])
+    fits = keep_fit(fits,left,examples,r,"left",sources)
+    // Feed the replaced argument into the local first slot on either side.
+    let other = poly_branch(r.fragment,[args[1],args[0],args[2]])
+    let right = apply_recipe(r,[args[0],other,args[2]])
+    return keep_fit(fits,right,examples,r,"right",sources)
+}
+// Minimize the largest surviving class, then expected survivors under
+// a uniform prior. Lexicographic enumeration breaks remaining ties.
+fn next_probe(fits, points, start) {
+    if start >= 8 { return {"reason":"EXAMPLE_LIMIT","observations":[]} }
+    let best = {}
+    let worst = len(fits)
+    let cost = len(fits) * len(fits)
+    for i in range(len(points)) {
+        if i >= start {
+            let predictions = []
+            let counts = []
+            let outputs = []
+            for f in fits { outputs = outputs + [f.term.values[i]] }
+            let run = 0
+            let last = 0
+            for value in sorted(outputs) {
+                if run > 0 and value != last {
+                    counts = counts + [run]
+                    run = 0
+                }
+                if run == 0 { predictions = predictions + [value] }
+                last = value
+                run = run + 1
+            }
+            counts = counts + [run]
+            if predictions[0] >= -256 and last <= 256 and len(counts) > 1 {
+                let peak = counts[argmax(counts)]
+                let score = dot(counts,counts)
+                if peak < worst or (peak == worst and score < cost) {
+                    worst = peak
+                    cost = score
+                    best = {"kind":"next_experiment","a":points[i][0],"b":points[i][1],"hypotheses":len(fits),"worst_remaining":peak,"sum_squared":score,"predictions":predictions,"counts":counts}
+                }
+            }
+        }
+    }
+    if len(best) == 0 { return {"reason":"NO_SAFE_EXPERIMENT","observations":[]} }
+    return {"reason":"NEED_EXPERIMENT","observations":[best]}
+}
+fn hierarchical_search(examples, memo, target) {
+    let points = search_points(examples)
+    let terms = poly_terms(points)
+    let catalogue = depth_two(terms)
+    let skills = shared_library(memo,terms,catalogue.structures)
+    if len(skills) == 0 { return {"reason":"NO_SHARED_FRAGMENT","observations":[]} }
+    if len(skills) > 4 { return {"reason":"FRAGMENT_LIMIT","observations":[]} }
+    let orders = [[terms[0],terms[1],terms[2]],[terms[1],terms[0],terms[2]]]
+    let fits = []
+    for skill in skills {
+        for args in orders { fits = explore_recipes(skill,fits,args,examples,memo) }
+    }
+    let expanded = []
+    for row in memo.samples {
+        if has(row,"recipe") and live_lesson(row,memo) and row.task != target and not has(expanded,row.recipe) and not recipe_veto(memo,row.recipe) {
+            for skill in skills {
+                if skill.node == row.recipe.fragment {
+                    let parents = recipe_parents(skill,row)
+                    if len(parents) == 2 {
+                        if len(expanded) >= 8 { return {"reason":"RECIPE_LIMIT","observations":[]} }
+                        expanded = expanded + [row.recipe]
+                        for args in orders { fits = extend_recipe(row,parents,fits,args,examples) }
+                    }
+                }
+            }
+        }
+    }
+    if len(fits) == 0 { return {"reason":"NO_HIERARCHICAL_FIT","observations":[]} }
+    if len(fits) > 1 { return next_probe(fits,points,len(examples)) }
+    let chosen = fits[0]
+    let audit = challenge(examples,points,catalogue.pool,chosen.term)
+    if not has(audit,"expression") { return audit }
+    let keys = []
+    let refs = []
+    for s in chosen.sources {
+        if s.task == target { return {"reason":"CYCLIC_SUPPORT","observations":[]} }
+        keys = keys + [s.task]
+        refs = refs + [s.source]
+    }
+    let evidence = {"kind":"verified_hierarchy","recipe":chosen.recipe,"layer":chosen.layer,"expression":chosen.term.code,"evidence_refs":refs}
+    let result = {"reason":"LOCAL_HIERARCHICAL_SYNTHESIS","expression":chosen.term.code,"keys":keys,"observations":[evidence] + audit.observations}
+    if chosen.layer == "combine" { result.recipe = chosen.recipe }
+    return result
+}
+fn poly_search(examples) {
+    // All candidates have degree at most four in each variable. Two different
+    // such polynomials must disagree on the 5 x 5 grid by the root bound,
+    // applied to each variable in turn. No target labels are inferred here.
+    let points = examples
+    for a in range(5) {
+        for b in range(5) { points = points + [[a,b]] }
+    }
+    let terms = poly_terms(points)
+    let best = ""
+    let signature = []
+    let matches = 0
+    let pattern = {}
+    // The operator set includes times one, so even leaves and first-level
+    // terms occur among the roots. Prefer their shorter representation.
+    for left in terms {
+        for right in terms {
+            for op in ["+","-","*"] {
+                if op == "-" or left.code <= right.code {
+                    if poly_matches(op,left.values,right.values,examples) {
+                        let values = poly_vector(op,left.values,right.values)
+                        let code = "(" + left.code + " " + op + " " + right.code + ")"
+                        if op == "*" and left.code == "1" { code = right.code }
+                        if op == "*" and right.code == "1" { code = left.code }
+                        if matches > 0 and values != signature {
+                            return poly_disagreement(points,best,code,signature,values)
+                        }
+                        matches = matches + 1
+                        if best == "" or len(code) < len(best) {
+                            best = code
+                            signature = values
+                            pattern = poly_pattern(op,left.node,right.node,code)
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if matches == 0 { return {"reason":"NO_POLYNOMIAL_FIT","observations":[]} }
+    let evidence = {"kind":"polynomial_fit","examples":len(examples),"terms":len(terms),"matches":matches,"expression":best}
+    return {"reason":"LOCAL_POLYNOMIAL_SYNTHESIS","observations":[evidence],"expression":best,"pattern":pattern}
+}
+fn study_patch(material, name, body, lf, empty, review, reason) {
+    let path = material.path
+    // The one admitted edit replaces a uniquely identified, explicit
+    // placeholder, not arbitrary pre-existing function code.
+    let header = "def " + name + "(a, b):" + lf
+    let old = header + "    raise NotImplementedError" + lf + lf
+    let replacement = header + body + lf
+    let replaced = replace_unique(lf + material.text,lf + old,lf + replacement)
+    if replaced.count != 1 {
+        empty.reason = "STUDY_TARGET_NOT_UNIQUE_STUB"
+        return empty
+    }
+    let rewritten = substring(replaced.text,1)
+    let edit = {"path":path,"old":old,"new":replacement}
+    return {"action":"RETAIN_LOCAL","reason":reason,"review":review,"proposal":{"alternatives":[{"edits":[edit]}]}, "candidate":{"diff_text":local_diff(path,material.text,rewritten,lf),"touched_files":[path]}}
+}
+// Signed list lessons have a fixed data-only syntax. Parse only the exact
+// source and statement pair. Nothing in a case becomes executable text.
+fn sequence_data(token, limit) {
+    if not starts_with(token,"[") or not ends_with(token,"]") { return {"ok":false} }
+    if token == "[]" { return {"ok":true,"value":[]} }
+    let parts = split(substring(token,1,len(token)-1),",")
+    if len(parts) > limit { return {"ok":false} }
+    let values = []
+    for part in parts {
+        let n = study_number(part)
+        if not n.ok or str(n.value) != part { return {"ok":false} }
+        values = values + [n.value]
+    }
+    return {"ok":true,"value":values}
+}
+fn list_lesson(text, statement, path, lf) {
+    let bad = {"ok":false}
+    let lines = split(text,lf)
+    if len(lines) < 9 or len(lines) > 26 { return bad }
+    let name = substring(lines[0],11)
+    if len(name) < 3 or len(name) > 64 { return bad }
+    if name[0] < "a" or name[0] > "z" { return bad }
+    for c in name {
+        if not ((c >= "a" and c <= "z") or (c >= "0" and c <= "9") or c == "_") { return bad }
+    }
+    if has(["type","int","list","def","try","class","pass","global","import","from","return","with","for","while","else","elif","and","not","del","except","finally","yield","continue","break","raise","assert","async","await","lambda","nonlocal"],name) { return bad }
+    let prefix = "Implement " + name + " in " + path
+    let transfer = statement == prefix + " from verified list stages."
+    let recall = statement == prefix + " from verified lag operations."
+    let infer = statement == prefix + " from signed lag examples."
+    let discover = statement == prefix + " from generated feature examples."
+    let scan = statement == prefix + " from verified feature operations."
+    if not discover and not scan and not recall and not infer and not transfer and statement != prefix + " from signed list examples." { return bad }
+    let end = len(lines)-5
+    if lines[end] != "# end-list" or lines[end+1] != "def " + name + "(a, b):" or lines[end+2] != "    raise NotImplementedError" or lines[end+3] != "" or lines[end+4] != "" { return bad }
+    let rows = []
+    let seen = []
+    let kind = ""
+    for i in range(1,end) {
+        let bound = 120
+        if discover or scan { bound = 192 }
+        if not starts_with(lines[i],"# case: ") or len(lines[i]) > bound { return bad }
+        let fields = split(substring(lines[i],8)," | ")
+        if len(fields) != 3 { return bad }
+        let limit = 8
+        if recall or (not transfer and not starts_with(fields[2],"[")) { limit = 12 }
+        let legacy = not discover and not scan
+        if discover or scan or (limit == 12 and not infer and not recall) { limit = 16 }
+        let xs = sequence_data(fields[0],limit)
+        let seed = study_number(fields[1])
+        if not xs.ok or not seed.ok or str(seed.value) != fields[1] { return bad }
+        if legacy and len(xs.value) > 12 and (xs.value != feature_check() or seed.value != 1) { return bad }
+        let key = [xs.value,seed.value]
+        if has(seen,key) { return bad }
+        seen = seen + [key]
+        let label = {}
+        if starts_with(fields[2],"[") { label = sequence_data(fields[2],limit) } else {
+            label = study_number(fields[2])
+            if str(label.value) != fields[2] { return bad }
+        }
+        if not label.ok { return bad }
+        if kind != "" and kind != type(label.value) { return bad }
+        kind = type(label.value)
+        rows = rows + [[xs.value,seed.value,label.value]]
+    }
+    if (recall or scan) and kind != "list" or (infer or discover) and kind != "int" { return bad }
+    if (scan or discover) and name == "abs" { return bad }
+    if len(rows) > 8 and (transfer or (kind == "list" and not recall and not scan)) { return bad }
+    return {"ok":true,"name":name,"transfer":transfer,"rows":rows,"kind":kind,"recall":recall,"infer":infer,"discover":discover,"scan":scan}
+}
+
+// A stage is either a list transformation or a raw state transition.
+// Only atomic verified observations can participate in another program.
+fn list_gates() { return ["all","positive","negative","even","odd","nonzero"] }
+fn list_maps() { return ["raw","negative","square","double","one","increment"] }
+fn check_list_stage(row) {
+    if not has(row,"list_stage") { return true }
+    assert row.procedure == "public" and not has(row,"basis_keys") and not has(row,"pattern") and not has(row,"rule") and not has(row,"recipe"), "list stage ownership"
+    let s = row.list_stage
+    if type(s) == "dict" and has(s,"schema") and s.schema == "list.delta/v1" { return validate_changes(s) }
+    if type(s) == "dict" and has(s,"schema") and s.schema == "list.feature/v1" { return validate_feature_stage(s) }
+    assert type(s) == "dict" and len(s) == 4 and s.schema == "list.stage/v1", "list stage shape"
+    assert has(list_gates(),s.gate) and has(list_maps(),s.transform), "list stage operations"
+    assert type(s.factor) == "int" and has([0,1,-1,2],s.factor), "list stage factor"
+    let plain = s.gate == "all" and s.transform == "raw"
+    assert (s.factor == 0 and not plain) or (s.factor != 0 and plain), "atomic list stage"
+    return true
+}
+fn list_test(g, x) {
+    if g == "all" { return true }
+    if g == "positive" { return x > 0 }
+    if g == "negative" { return x < 0 }
+    if g == "even" { return x % 2 == 0 }
+    if g == "odd" { return x % 2 != 0 }
+    assert g == "nonzero", "list gate"
+    return x != 0
+}
+fn list_value(op, x) {
+    if op == "raw" { return x }
+    if op == "negative" { return -x }
+    if op == "square" { return x*x }
+    if op == "double" { return 2*x }
+    if op == "one" { return 1 }
+    assert op == "increment", "list transform"
+    return x+1
+}
+fn list_program(g, op, k, out) {
+    return {"gate":g,"transform":op,"factor":k,"out":out}
+}
+fn list_run(p, xs, seed) {
+    let acc = seed
+    let values = []
+    for x in xs {
+        if list_test(p.gate,x) {
+            let t = list_value(p.transform,x)
+            acc = p.factor * acc + t
+            if p.out == "list" { values = values + [acc] }
+        }
+    }
+    if p.out == "list" { return values }
+    return acc
+}
+fn list_fits(p, rows) {
+    for row in rows {
+        if list_run(p,row[0],row[1]) != row[2] { return false }
+    }
+    return true
+}
+// One step is affine in the incoming state and at most quadratic in x
+// within each sign/parity cell. Two seeds and three x values per nonzero
+// cell determine it. Zero has its own cell. Skips are identity transitions.
+// For list output a skip emits nothing. Equality then extends by induction.
+fn list_witnesses() {
+    let probes = []
+    for x in [0,1,-1,2,-2,3,-3,4,-4,5,-5,6,-6] {
+        for seed in [0,1] { probes = probes + [[[x],seed]] }
+    }
+    return probes
+}
+fn list_signature(p, probes) {
+    let values = []
+    for row in probes { values = values + [list_run(p,row[0],row[1])] }
+    return values
+}
+fn list_question(fits, probes, size) {
+    let worst = len(fits)
+    let cost = worst*worst
+    let best = {}
+    for i in range(len(probes)) {
+        let outputs = []
+        for fit in fits { outputs = outputs + [fit.signature[i]] }
+        let counts = []
+        let run = 0
+        let last = null
+        for y in sorted(outputs) {
+            if run > 0 and y != last {
+                counts = counts + [run]
+                run = 0
+            }
+            last = y
+            run = run + 1
+        }
+        counts = counts + [run]
+        let peak = counts[argmax(counts)]
+        let score = dot(counts,counts)
+        if peak < worst or (peak == worst and score < cost) {
+            worst = peak
+            cost = score
+            best = {"kind":"list_experiment","a":probes[i][0],"b":probes[i][1],"hypotheses":len(fits),"worst_remaining":peak,"sum_squared":score,"counts":counts,"first":fits[0].program,"first_value":outputs[0]}
+            for j in range(len(outputs)) {
+                if outputs[j] != outputs[0] {
+                    best.second = fits[j].program
+                    best.second_value = outputs[j]
+                }
+            }
+        }
+    }
+    assert worst < len(fits), "list separation failed"
+    if size >= 8 { return {"reason":"EXAMPLE_LIMIT","observations":[best]} }
+    return {"reason":"NEED_EXPERIMENT","observations":[best]}
+}
+fn list_library(memo, target) {
+    let blocked = []
+    for s in memo.samples {
+        if has(s,"list_stage") and s.label < 0 { blocked = blocked + [s.list_stage] }
+    }
+    let maps = []
+    let updates = []
+    for s in memo.samples {
+        if has(s,"list_stage") {
+            if s.list_stage.schema == "list.stage/v1" and s.task != target and live_lesson(s,memo) and not has(blocked,s.list_stage) {
+                if s.list_stage.factor == 0 { maps = maps + [s] } else { updates = updates + [s] }
+            }
+        }
+    }
+    return {"maps":maps,"updates":updates}
+}
+fn list_compose(lib, lesson) {
+    let choices = []
+    let seen = []
+    for x in lib.maps {
+        for y in lib.updates {
+            if independent_lesson(x,y) {
+                let p = list_program(x.list_stage.gate,x.list_stage.transform,y.list_stage.factor,lesson.kind)
+                if not has(seen,p) {
+                    seen = seen + [p]
+                    if list_fits(p,lesson.rows) { choices = choices + [{"program":p,"sources":[x,y]}] }
+                }
+            }
+        }
+    }
+    return {"choices":choices,"tested":len(seen)}
+}
+fn list_search(lesson, memo, target) {
+    let recalled = {"choices":[],"tested":0}
+    if lesson.transfer {
+        recalled = list_compose(list_library(memo,target),lesson)
+        if recalled.tested == 0 { return {"reason":"NO_VERIFIED_LIST_PAIR","observations":[]} }
+        if len(recalled.choices) == 0 { return {"reason":"NO_LIST_COMPOSITION","observations":[]} }
+    }
+    let factors = [1,-1,2]
+    if lesson.kind == "list" { factors = [0,1,-1,2] }
+    let probes = list_witnesses()
+    let fits = []
+    let signatures = []
+    let tested = 0
+    let first = 0
+    for g in list_gates() {
+        for op in list_maps() {
+            for k in factors {
+                let p = list_program(g,op,k,lesson.kind)
+                tested = tested + 1
+                if list_fits(p,lesson.rows) {
+                    if first == 0 { first = tested }
+                    let signature = list_signature(p,probes)
+                    if not has(signatures,signature) {
+                        signatures = signatures + [signature]
+                        fits = fits + [{"program":p,"signature":signature}]
+                    }
+                }
+            }
+        }
+    }
+    if len(fits) == 0 { return {"reason":"NO_LIST_FIT","observations":[]} }
+    if len(fits) > 1 { return list_question(fits,probes,len(lesson.rows)) }
+    let p = fits[0].program
+    let evidence = {"kind":"list_synthesis","program":p,"audited":tested,"first_fit":first,"compositions":recalled.tested,"witnesses":len(probes)}
+    let result = {"reason":"LOCAL_LIST_SYNTHESIS","observations":[evidence],"program":p}
+    let plain = p.gate == "all" and p.transform == "raw"
+    if lesson.transfer {
+        // A shorter unfiltered solution invalidates a claim of transfer.
+        if plain or p.factor == 0 { return {"reason":"REDUCIBLE_LIST_TRANSFER","observations":[]} }
+        let pair = recalled.choices[0].sources
+        result.program = recalled.choices[0].program
+        evidence.program = result.program
+        evidence.kind = "verified_list_composition"
+        evidence.evidence_refs = [pair[0].source,pair[1].source]
+        result.keys = [pair[0].task,pair[1].task]
+        result.reason = "LOCAL_LIST_COMPOSITION"
+    } else {
+        if (p.factor == 0 and not plain) or (p.factor != 0 and plain) {
+            result.list_stage = {"schema":"list.stage/v1","gate":p.gate,"transform":p.transform,"factor":p.factor}
+        }
+    }
+    return result
+}
+// Fixed target-language fragments only. The policy runs entirely in Syn.
+fn list_body(p, lf) {
+    let code = "    if type(a) is not list or type(b) is not int:" + lf + "        raise ValueError" + lf
+    if p.out == "list" { code = code + "    result = []" + lf }
+    if p.factor != 0 { code = code + "    acc = b" + lf }
+    code = code + "    for x in a:" + lf + "        if type(x) is not int:" + lf + "            raise ValueError" + lf
+    let conditions = {"positive":"x > 0","negative":"x < 0","even":"x % 2 == 0","odd":"x % 2 != 0","nonzero":"x != 0"}
+    let expressions = {"raw":"x","negative":"(-x)","square":"(x * x)","double":"(2 * x)","one":"1","increment":"(x + 1)"}
+    let indent = "        "
+    if p.gate != "all" {
+        code = code + indent + "if " + conditions[p.gate] + ":" + lf
+        indent = indent + "    "
+    }
+    let expression = expressions[p.transform]
+    if p.factor != 0 {
+        let base = "acc"
+        if p.factor == -1 { base = "-acc" }
+        if p.factor == 2 { base = "2 * acc" }
+        code = code + indent + "acc = " + base + " + " + expression + lf
+        expression = "acc"
+    }
+    if p.out == "list" {
+        return code + indent + "result.append(" + expression + ")" + lf + "    return result" + lf
+    }
+    return code + "    return acc" + lf
+}
+// Infer a linear functional of recent history. The last coordinate
+// collects the entire older prefix. It is not assumed to be zero.
+fn lag_features(xs) {
+    let v = []
+    for j in range(7) {
+        let x = 0
+        if j < len(xs) { x = xs[len(xs)-1-j] }
+        v = v + [x]
+    }
+    let tail = 0
+    for i in range(len(xs)) {
+        if i+7 < len(xs) { tail = tail + xs[i] }
+    }
+    return v + [tail]
+}
+// Compile coefficients into changes in contribution as a value ages.
+// Nonzero differences become delayed updates in a streaming loop.
+fn lag_changes(weights) {
+    let terms = []
+    let prior = 0
+    for i in range(8) {
+        let change = weights[i]-prior
+        if change != 0 { terms = terms + [[i,change]] }
+        prior = weights[i]
+    }
+    return terms
+}
+fn validate_changes(stage) {
+    assert len(stage) == 2 and type(stage.terms) == "list" and len(stage.terms) <= 8, "lag shape"
+    let last = -1
+    let weight = 0
+    for term in stage.terms {
+        assert type(term) == "list" and len(term) == 2, "lag pair"
+        assert type(term[0]) == "int" and term[0] > last and term[0] < 8, "lag index"
+        assert type(term[1]) == "int" and term[1] != 0 and term[1] >= -16 and term[1] <= 16, "lag update"
+        weight = weight + term[1]
+        assert weight >= -8 and weight <= 8, "lag weight"
+        last = term[0]
+    }
+    assert last > 0, "missing delayed change"
+    return true
+}
+fn lag_question(rows, xs, seed, phase, rank) {
+    let reason = "NEED_EXPERIMENT"
+    if len(rows) >= 20 { reason = "EXAMPLE_LIMIT" }
+    return {"reason":reason,"observations":[{"kind":"lag_experiment","phase":phase,"rank":rank,"a":xs,"b":seed}]}
+}
+fn lag_failure(reason) { return {"reason":reason,"observations":[]} }
+fn lag_trace(terms, op, xs, seed) {
+    let states = []
+    let acc = seed
+    for i in range(len(xs)) {
+        for term in terms {
+            if i >= term[0] {
+                acc = acc + term[1]*list_value(op,xs[i-term[0]])
+            }
+        }
+        states = states + [acc]
+    }
+    return states
+}
+fn lag_infer(rows, baseline) {
+    // Reserve a longer, mixed-sign input. Its label never enters the fit.
+    let challenge = [2,-1,3,1,-2,1,-1,2,-3,1,1,-1]
+    let checked = false
+    let basis = []
+    let labels = []
+    let joint = []
+    for row in rows {
+        if row[0] == challenge and row[1] == 2 {
+            checked = true
+        } else {
+            let v = lag_features(row[0])
+            let y = row[2]-row[1]
+            joint = joint + [v+[y]]
+            if len(basis) < 8 and matrix_rank(basis+[v]) > len(basis) {
+                basis = basis + [v]
+                labels = labels + [y]
+            }
+        }
+    }
+    if matrix_rank(joint) > len(basis) { return lag_failure("NO_LIST_FIT") }
+    if len(basis) < 8 {
+        // Oldest first. A unit impulse contributes exactly one coefficient.
+        for j in range(8) {
+            let xs = [1]
+            for i in range(7-j) { xs = xs + [0] }
+            if matrix_rank(basis+[lag_features(xs)]) > len(basis) {
+                return lag_question(rows,xs,0,"identify",len(basis))
+            }
+        }
+    }
+    let weights = []
+    for fraction in solve_exact(basis,labels) {
+        if fraction[1] != 1 or fraction[0] < -8 or fraction[0] > 8 { return lag_failure("NO_LIST_FIT") }
+        weights = weights + [fraction[0]]
+    }
+    let terms = lag_changes(weights)
+    for row in rows {
+        let predicted = row[1]+dot(weights,lag_features(row[0]))
+        if predicted != row[2] { return lag_failure("LAG_COUNTEREXAMPLE") }
+        let trace = lag_trace(terms,"raw",row[0],row[1])
+        if len(trace) > 0 { assert trace[len(trace)-1] == predicted, "lag compilation mismatch" }
+    }
+    if not checked { return lag_question(rows,challenge,2,"validate",8) }
+    if len(terms) == 0 or (len(terms) == 1 and terms[0][0] == 0) {
+        if has(baseline,"program") { return baseline }
+        return lag_failure("NO_LIST_FIT")
+    }
+    let stage = {"schema":"list.delta/v1","terms":terms}
+    validate_changes(stage)
+    let obs = {"kind":"lag_synthesis","weights":weights,"terms":terms,"rank":len(basis)}
+    return {"reason":"LOCAL_LAG_SYNTHESIS","observations":[obs],"list_stage":stage,"lag":terms,"op":"raw"}
+}
+// Use a verified update on every prefix, optionally after squaring.
+// No stored source, raw observations or generated instructions are executed.
+fn lag_transfer(rows, memo, target) {
+    let blocked = []
+    for s in memo.samples {
+        if has(s,"list_stage") and s.label < 0 { blocked = blocked + [s.list_stage] }
+    }
+    let fits = []
+    let seen = []
+    for s in memo.samples {
+        if has(s,"list_stage") and s.list_stage.schema == "list.delta/v1" {
+            if s.task != target and live_lesson(s,memo) and not has(blocked,s.list_stage) and not has(seen,s.list_stage) {
+                seen = seen + [s.list_stage]
+                for op in ["raw","square"] {
+                    if lag_matches(s.list_stage.terms,op,rows) {
+                        fits = fits + [{"stage":s.list_stage,"op":op,"source":s.source,"task":s.task}]
+                    }
+                }
+            }
+        }
+    }
+    if len(fits) == 0 { return lag_failure("NO_VERIFIED_LAG_MATCH") }
+    // A unit impulse exposes the whole weight vector. A negative impulse
+    // separates the raw and squared inputs, even for opposite weights.
+    for sign in [1,-1] {
+        let xs = [sign,0,0,0,0,0,0,0,0,0]
+        let answered = false
+        for row in rows { if row[0] == xs and row[1] == 0 { answered = true } }
+        if not answered { return lag_question(rows,xs,0,"transfer",8) }
+    }
+    if len(fits) != 1 { return lag_failure("AMBIGUOUS_LAG_TRANSFER") }
+    let chosen = fits[0]
+    let obs = {"kind":"lag_transfer","terms":chosen.stage.terms,"transform":chosen.op,"evidence_refs":[chosen.source]}
+    return {"reason":"LOCAL_LAG_TRANSFER","observations":[obs],"keys":[chosen.task],"lag":chosen.stage.terms,"op":chosen.op}
+}
+fn lag_matches(terms, op, rows) {
+    for row in rows {
+        if lag_trace(terms,op,row[0],row[1]) != row[2] { return false }
+    }
+    return true
+}
+fn lag_body(terms, op, scan, lf) {
+    let code = "    if type(a) is not list or type(b) is not int:" + lf + "        raise ValueError" + lf
+    if scan { code = code + "    result = []" + lf }
+    code = code + "    acc = b" + lf + "    i = 0" + lf
+    code = code + "    for x in a:" + lf + "        if type(x) is not int:" + lf + "            raise ValueError" + lf
+    for term in terms {
+        let expr = "x"
+        let pad = "        "
+        if term[0] > 0 {
+            code = code + pad + "if i >= " + str(term[0]) + ":" + lf
+            pad = pad + "    "
+            expr = "a[i - " + str(term[0]) + "]"
+        }
+        if op == "square" { expr = "(" + expr + " * " + expr + ")" }
+        code = code + pad + "acc = acc + (" + str(term[1]) + ") * " + expr + lf
+    }
+    code = code + "        i = i + 1" + lf
+    if scan { return code + "        result.append(acc)" + lf + "    return result" + lf }
+    return code + "    return acc" + lf
+}
+// A feature uses a lag or a difference of two lags, optionally multiplied
+// by another atom, then wrapped and sampled at a fixed index stride.
+// Exclude duplicate products and transforms with identical semantics.
+fn feature_space() {
+    let space = []
+    for left in [0,3,4] {
+        let partners = [-1,left]
+        if left == 0 { partners = [-1,0,1,2] }
+        if left == 3 { partners = [-1,3,5] }
+        for right in partners {
+            space = space + [[left,right,"raw",1]]
+            if right == -1 { space = space + [[left,right,"abs",1]] }
+            if left != right { space = space + [[left,right,"neg",1]] }
+            if (right == -1 and left != 4) or (left == 0 and right == 1) {
+                for period in [2,3,4] { space = space + [[left,right,"raw",period]] }
+            }
+        }
+    }
+    return space
+}
+fn validate_feature_stage(s) {
+    assert len(s) == 2 and type(s.terms) == "list" and len(s.terms) >= 1 and len(s.terms) <= 2, "feature shape"
+    let space = feature_space()
+    let last = -1
+    for term in s.terms {
+        assert type(term) == "list" and len(term) == 2 and type(term[0]) == "int" and has([-2,-1,1,2],term[0]), "feature coefficient"
+        let f = term[1]
+        assert type(f) == "list" and len(f) == 4 and type(f[0]) == "int" and type(f[1]) == "int" and type(f[2]) == "str" and type(f[3]) == "int", "feature descriptor"
+        let pos = -1
+        for i in range(len(space)) { if f == space[i] { pos = i } }
+        assert pos > last, "unknown or unordered feature"
+        last = pos
+    }
+    return true
+}
+fn feature_start(f) {
+    let depth = [0,1,2,1,2,2]
+    let start = depth[f[0]]
+    if f[1] >= 0 and depth[f[1]] > start { start = depth[f[1]] }
+    return start
+}
+fn feature_atoms(xs,i) {
+    let x = xs[i]
+    let y = 0
+    let z = 0
+    if i > 0 { y = xs[i-1] }
+    if i > 1 { z = xs[i-2] }
+    return [x,y,z,x-y,x-z,y-z]
+}
+fn feature_step(f,values) {
+    let x = values[f[0]]
+    if f[1] >= 0 { x = x * values[f[1]] }
+    if f[2] == "abs" { return abs(x) }
+    if f[2] == "neg" { return int(x < 0) }
+    return x
+}
+fn feature_trace(terms,xs,b,scan) {
+    let acc = b
+    let values = []
+    for i in range(len(xs)) {
+        let atoms = feature_atoms(xs,i)
+        for t in terms {
+            if i >= feature_start(t[1]) and i % t[1][3] == 0 {
+                acc = acc + t[0]*feature_step(t[1],atoms)
+            }
+        }
+        if scan { values = values + [acc] }
+    }
+    if scan { return values }
+    return acc
+}
+fn feature_row(space,xs) {
+    let matrix = []
+    for i in range(len(xs)) { matrix = matrix + [feature_atoms(xs,i)] }
+    let values = []
+    for f in space {
+        let total = 0
+        let start = feature_start(f)
+        for i in range(len(xs)) {
+            if i >= start and i % f[3] == 0 { total = total + feature_step(f,matrix[i]) }
+        }
+        values = values + [total]
+    }
+    return values
+}
+// A join on full, exact vectors finds all one- and two-column fits.
+// Two distinct matches suffice to refute uniqueness and ask a question.
+fn feature_fits(space,columns,target) {
+    let entries = []
+    let fits = []
+    for i in range(len(space)) {
+        for k in [-2,-1,1,2] {
+            let v = scale(columns[i],k)
+            if v == target {
+                fits = fits + [[[k,space[i]]]]
+                if len(fits) == 2 { return fits }
+            }
+            entries = entries + [[v,0,i,k],[vsub(target,v),1,i,k]]
+        }
+    }
+    let group = []
+    let key = []
+    for entry in sorted(entries) {
+        if entry[0] != key {
+            key = entry[0]
+            group = []
+        }
+        if entry[1] == 0 { group = group + [entry] } else {
+            for other in group {
+                if other[2] < entry[2] {
+                    fits = fits + [[[other[3],space[other[2]]],[entry[3],space[entry[2]]]]]
+                    if len(fits) == 2 { return fits }
+                }
+            }
+        }
+    }
+    return fits
+}
+fn feature_check() { return [1,-1,0,1,1,0,-1,0,1,-1,1,0,0,-1,-1,1] }
+fn feature_question(rows,obs) {
+    if len(rows) >= 20 { return lag_failure("EXAMPLE_LIMIT") }
+    return {"reason":"NEED_EXPERIMENT","observations":[obs]}
+}
+fn feature_separate(rows,first,second,scan) {
+    // These short signals at three offsets span the feature space.
+    for prefix in [[],[0],[0,0]] {
+        for suffix in [[1],[-1],[2],[1,1],[1,-1],[1,0,1],[1,0,-1],[1,-1,1],[1,2,-1],[-2,1,1]] {
+            let xs = prefix + suffix
+            let x = feature_trace(first,xs,0,scan)
+            let y = feature_trace(second,xs,0,scan)
+            if x != y {
+                return feature_question(rows,{"kind":"feature_experiment","phase":"separate","a":xs,"b":0,"first":first,"first_value":x,"second":second,"second_value":y})
+            }
+        }
+    }
+    return lag_failure("UNSEPARATED_FEATURES")
+}
+fn feature_supported(memo,target,rows) {
+    let blocked = []
+    for s in memo.samples {
+        if has(s,"list_stage") and s.label < 0 { blocked = blocked + [s.list_stage] }
+    }
+    let matches = []
+    for s in memo.samples {
+        if has(s,"list_stage") {
+            let stage = s.list_stage
+            if stage.schema == "list.feature/v1" and s.task != target and live_lesson(s,memo) and not has(blocked,stage) {
+                let fresh = true
+                if len(matches) > 0 { fresh = matches[0].terms != stage.terms }
+                if fresh and feature_consistent(stage.terms,rows,true) {
+                    matches = matches + [{"terms":stage.terms,"task":s.task,"source":s.source}]
+                    if len(matches) == 2 { return matches }
+                }
+            }
+        }
+    }
+    return matches
+}
+fn feature_consistent(terms,rows,scan) {
+    for row in rows {
+        if feature_trace(terms,row[0],row[1],scan) != row[2] { return false }
+    }
+    return true
+}
+fn feature_search(lesson,memo,target) {
+    let rows = []
+    let held = []
+    for row in lesson.rows {
+        if row[0] == feature_check() and row[1] == 1 { held = [row] } else { rows = rows + [row] }
+    }
+    let terms = []
+    let source = {}
+    if lesson.scan {
+        let matches = feature_supported(memo,target,rows)
+        if len(matches) == 0 { return lag_failure("NO_VERIFIED_FEATURE") }
+        if len(matches) > 1 { return feature_separate(lesson.rows,matches[0].terms,matches[1].terms,true) }
+        source = matches[0]
+        terms = source.terms
+    } else {
+        let space = feature_space()
+        let design = []
+        let labels = []
+        for row in rows {
+            design = design + [feature_row(space,row[0])]
+            labels = labels + [row[2]-row[1]]
+        }
+        let fits = feature_fits(space,transpose(design),labels)
+        if len(fits) == 0 { return lag_failure("NO_FEATURE_FIT") }
+        if len(fits) > 1 { return feature_separate(lesson.rows,fits[0],fits[1],false) }
+        terms = fits[0]
+        assert feature_consistent(terms,rows,false), "feature search disagreement"
+    }
+    if len(held) == 0 {
+        return feature_question(lesson.rows,{"kind":"feature_experiment","phase":"validate","a":feature_check(),"b":1})
+    }
+    if not feature_consistent(terms,held,lesson.scan) { return lag_failure("FEATURE_COUNTEREXAMPLE") }
+    let obs = {"kind":"feature_synthesis","terms":terms}
+    if lesson.scan {
+        obs.kind = "feature_transfer"
+        obs.evidence_refs = [source.source]
+        return {"reason":"LOCAL_FEATURE_TRANSFER","observations":[obs],"features":terms,"keys":[source.task]}
+    }
+    let stage = {"schema":"list.feature/v1","terms":terms}
+    validate_feature_stage(stage)
+    return {"reason":"LOCAL_FEATURE_SYNTHESIS","observations":[obs],"features":terms,"list_stage":stage}
+}
+fn feature_body(terms,scan,lf) {
+    let code = "    if type(a) is not list or type(b) is not int:" + lf + "        raise ValueError" + lf
+    if scan { code = code + "    result = []" + lf }
+    code = code + "    acc = b" + lf + "    i = 0" + lf
+    code = code + "    for x in a:" + lf + "        if type(x) is not int:" + lf + "            raise ValueError" + lf
+    let names = ["x","a[i - 1]","a[i - 2]","(x - a[i - 1])","(x - a[i - 2])","(a[i - 1] - a[i - 2])"]
+    for t in terms {
+        let f = t[1]
+        let cond = []
+        if feature_start(f) > 0 { cond = ["i >= " + str(feature_start(f))] }
+        if f[3] > 1 { cond = cond + ["i % " + str(f[3]) + " == 0"] }
+        let pad = "        "
+        if len(cond) > 0 {
+            code = code + pad + "if " + join(" and ",cond) + ":" + lf
+            pad = pad + "    "
+        }
+        let expr = names[f[0]]
+        if f[1] >= 0 { expr = "(" + expr + " * " + names[f[1]] + ")" }
+        if f[2] == "abs" { expr = "abs(" + expr + ")" }
+        if f[2] == "neg" { expr = "int(" + expr + " < 0)" }
+        code = code + pad + "acc = acc + (" + str(t[0]) + ") * " + expr + lf
+    }
+    code = code + "        i = i + 1" + lf
+    if scan { return code + "        result.append(acc)" + lf + "    return result" + lf }
+    return code + "    return acc" + lf
+}
+fn plan_list(input, material, empty, memo, lf) {
+    let lesson = list_lesson(material.text,input.task.statement,material.path,lf)
+    if not lesson.ok {
+        empty.reason = "INVALID_LIST_LESSON"
+        return empty
+    }
+    let result = {}
+    if lesson.discover or lesson.scan {
+        result = feature_search(lesson,memo,input.event.task_sha256)
+    }
+    if lesson.recall {
+        result = lag_transfer(lesson.rows,memo,input.event.task_sha256)
+    }
+    if not lesson.scan and not lesson.discover and not lesson.recall {
+        result = list_search(lesson,memo,input.event.task_sha256)
+        if lesson.kind == "int" and not lesson.transfer {
+            let expand = lesson.infer or result.reason == "NO_LIST_FIT"
+            if has(result,"program") {
+                let p = result.program
+                if p.gate == "all" and p.factor == 1 and has(["raw","negative","double"],p.transform) { expand = true }
+            }
+            if expand { result = lag_infer(lesson.rows,result) }
+            if not lesson.infer and result.reason == "NO_LIST_FIT" and lesson.name != "abs" {
+                let found = feature_search(lesson,memo,input.event.task_sha256)
+                if found.reason != "NO_FEATURE_FIT" { result = found }
+            }
+        }
+    }
+    let review = public_review()
+    review.observations = result.observations
+    if not has(result,"program") and not has(result,"lag") and not has(result,"features") {
+        empty.reason = result.reason
+        review.action = "ABSTAIN"
+        empty.review = review
+        return empty
+    }
+    if has(result,"list_stage") { review.list_stage = result.list_stage }
+    if has(result,"keys") { review.basis_keys = result.keys }
+    if has(result,"features") {
+        return study_patch(material,lesson.name,feature_body(result.features,lesson.scan,lf),lf,empty,review,result.reason)
+    }
+    if has(result,"lag") {
+        return study_patch(material,lesson.name,lag_body(result.lag,result.op,lesson.recall,lf),lf,empty,review,result.reason)
+    }
+    return study_patch(material,lesson.name,list_body(result.program,lf),lf,empty,review,result.reason)
 }
 fn plan_study(input, materials, paths, task_terms, empty, memo) {
     if len(paths) != 1 { return empty }
@@ -1195,10 +2658,60 @@ fn plan_study(input, materials, paths, task_terms, empty, memo) {
     let lf = input.text_format.line_feed
     for material in materials {
         if material.path == path and len(material.text) <= 4096 {
-            let lesson = study_lesson(material.text,task_terms,lf)
+            let scale = 1
+            if starts_with(material.text,"# syn-list ") {
+                return plan_list(input,material,empty,memo,lf)
+            }
+            let lesson = study_lesson(material.text,task_terms,lf,input.task.statement,path)
+            let example_contract = {}
+            if lesson.reason == "STUDY_LESSON" {
+                if len(lesson.hints) == 0 {
+                    if not stub_document(material.text,lesson.name,lf) {
+                        empty.reason = "STUDY_TARGET_NOT_UNIQUE_STUB"
+                        return empty
+                    }
+                    let result = {}
+                    if has(lesson,"compose") {
+                        if lesson.hierarchy {
+                            result = hierarchical_search(lesson.examples,memo,input.event.task_sha256)
+                        } else {
+                            if lesson.broad { result = wide_search(lesson.examples) } else { result = poly_compose(lesson.examples,memo) }
+                        }
+                    } else { result = poly_search(lesson.examples) }
+                    if not has(result,"expression") {
+                        empty.reason = result.reason
+                        let rejection = public_review()
+                        rejection.action = "ABSTAIN"
+                        rejection.observations = result.observations
+                        empty.review = rejection
+                        return empty
+                    }
+                    let review = public_review()
+                    review.observations = result.observations
+                    if has(result,"keys") {
+                        review.basis_keys = result.keys
+                        if has(result,"recipe") { review.recipe = result.recipe }
+                    } else {
+                        if len(result.pattern) > 0 { review.pattern = result.pattern }
+                    }
+                    let body = "    if a < 0 or b < 0:" + lf + "        raise ValueError" + lf + "    return " + result.expression + lf
+                    return study_patch(material,lesson.name,body,lf,empty,review,result.reason)
+                }
+                // A numeric lesson must not shadow a contradictory task or
+                // a second text description. Require a complete request.
+                let prompt_text = lower_text(input.task.statement)
+                let prefix = "implement " + lesson.name + " in " + path
+                if prompt_text != prefix + " according to the given input examples." and prompt_text != prefix + " from examples." {
+                    let task = recurrence_task(input.task.statement,path)
+                    if not task.ok { return empty }
+                    if task.name != lesson.name or task.index == 1 or task.update == "" or task.scale != 1 or lesson.signed { return empty }
+                    example_contract = task
+                }
+            }
             if lesson.reason == "NO_STUDY_LESSON" {
                 let task = recurrence_task(input.task.statement,path)
                 if not task.ok { return empty }
+                scale = task.scale
                 lesson = recurrence_document(material.text,task,path,lf,memo)
                 if lesson.reason == "NO_STUDY_LESSON" { return empty }
             }
@@ -1244,23 +2757,19 @@ fn plan_study(input, materials, paths, task_terms, empty, memo) {
                 empty.reason = "NO_STUDY_HYPOTHESIS"
                 return empty
             }
-            // The one admitted edit replaces a uniquely identified, explicit
-            // placeholder, not arbitrary pre-existing function code.
-            let header = "def " + lesson.name + "(a, b):" + lf
-            let old = header + "    raise NotImplementedError" + lf + lf
-            let replacement = header + study_body(item(fits,0),lesson.signed,offset,lf) + lf
-            let replaced = replace_unique(lf + material.text,lf + old,lf + replacement)
-            if replaced.count != 1 {
-                empty.reason = "STUDY_TARGET_NOT_UNIQUE_STUB"
-                return empty
+            let chosen = fits[0]
+            if documented {
+                if not recurrence_checks(chosen,lesson.rule,scale) {
+                    empty.reason = "RECURRENCE_CHECK_FAILED"
+                    return empty
+                }
             }
-            let rewritten = ""
-            let first = true
-            for c in replaced.text {
-                if not first { rewritten = rewritten + c }
-                first = false
+            if len(example_contract) > 0 {
+                if chosen.seed != example_contract.seed or chosen.update != example_contract.update or chosen.reduce != "decrement" {
+                    empty.reason = "EXAMPLE_TASK_CONFLICT"
+                    return empty
+                }
             }
-            let edit = {"path":path,"old":old,"new":replacement}
             let review = public_review()
             let reason = "LOCAL_STUDY_SYNTHESIS"
             if documented {
@@ -1269,9 +2778,15 @@ fn plan_study(input, materials, paths, task_terms, empty, memo) {
                 if has(lesson,"reused") {
                     reason = "LOCAL_RECURRENCE_RECALL"
                     review.basis_keys = [recurrence_key(lesson.rule)]
-                } else { review.rule = lesson.rule }
+                } else {
+                    // A transformed output does not certify the plain rule.
+                    if scale == 1 { review.rule = lesson.rule } else {
+                        review.basis_keys = [recurrence_key(lesson.rule)]
+                    }
+                }
             }
-            return {"action":"RETAIN_LOCAL","reason":reason,"review":review,"proposal":{"alternatives":[{"edits":[edit]}]}, "candidate":{"diff_text":local_diff(path,material.text,rewritten,lf),"touched_files":[path]}}
+            let body = study_body(chosen,lesson.signed,offset,scale,lf)
+            return study_patch(material,lesson.name,body,lf,empty,review,reason)
         }
     }
     return empty
@@ -1350,7 +2865,7 @@ fn plan_local(input, memo) {
                         let replaced = replace_unique(material.text,procedure.old,fact.value)
                         if replaced.count > 1 { ambiguous = true }
                         if replaced.count == 1 and replaced.text != material.text {
-                            assert len(replaced.text) <= 32768 and ends_with(replaced.text,input.text_format.line_feed) and not has(replaced.text,input.text_format.carriage_return), "replacement text contract"
+                            assert len(replaced.text) <= 32768 and ends_with(replaced.text,input.text_format.line_feed) and not contains(replaced.text,input.text_format.carriage_return), "replacement text contract"
                             let edit = {"path":material.path,"old":procedure.old,"new":fact.value}
                             edits = edits + [edit]
                             let diff = local_diff(material.path,material.text,replaced.text,input.text_format.line_feed)

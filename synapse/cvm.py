@@ -21,6 +21,7 @@ import copy
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Optional, Iterable
 
+from .pure_operations import PURE_OPERATIONS, work_units
 from .bytecode import BytecodeProgram
 from .cvm_messaging import execute_send
 from .prompt_template import placeholders as prompt_placeholders
@@ -842,6 +843,8 @@ class CognitiveVM:
     def _call_host_builtin(self, symbol: str, args: List[Any]) -> Any:
         """Execute VM-local CALL_HOST builtins with normalized VMHostError failures."""
         try:
+            if symbol in PURE_OPERATIONS:
+                return PURE_OPERATIONS[symbol](*args)
             if symbol == "len":
                 if len(args) != 1:
                     raise VMHostError("HOST_ERROR", f"len() takes exactly 1 argument, got {len(args)}", symbol)
@@ -995,6 +998,8 @@ class CognitiveVM:
 
         # Gas check
         cost = GAS_COSTS.get(op, 1)
+        if op == "CALL_HOST" and ins.b and ins.b > 0:
+            cost += work_units(ins.a, self.state.stack[-ins.b:])
         if self.state.gas_remaining < cost:
             raise OutOfEnergy(f"OUT_OF_ENERGY at ip={executed_ip} op={op}")
 
@@ -1417,7 +1422,7 @@ class CognitiveVM:
                 args.insert(0, self._pop())
 
             try:
-                if symbol in {"print", "len", "str", "int", "float", "bool", "range", "abs", "assert_fail"}:
+                if symbol in PURE_OPERATIONS or symbol in {"print", "len", "str", "int", "float", "bool", "range", "abs", "assert_fail"}:
                     result = self._call_host_builtin(symbol, args)
                 else:
                     result = self._call_host(

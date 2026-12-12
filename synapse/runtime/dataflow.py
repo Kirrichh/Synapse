@@ -58,12 +58,13 @@ import time
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Optional
 
+from ..pure_operations import PURE_OPERATIONS
 from .. import ast as synapse_ast
 from ..builtins import BUILTINS
 from .replay_engine import ReplayIntegrityError
 
 #: Calls a pure node, a signal or a call node's arguments may make: deterministic and effect-free.
-PURE_CALLS = frozenset({"len", "range", "type", "str", "int", "float", "list", "dict", "abs", "sum", "max", "min",
+PURE_CALLS = frozenset({*PURE_OPERATIONS, "len", "range", "type", "str", "int", "float", "list", "dict", "abs", "sum", "max", "min",
                         "sorted", "reversed", "enumerate", "zip", "any", "all"})
 DEFAULT_LIMIT = 8
 MAX_ATTEMPTS = 32

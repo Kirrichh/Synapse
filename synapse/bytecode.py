@@ -52,6 +52,7 @@ from typing import Any, Dict, List, Optional
 class CompileError(Exception):
     """Compilation error for invalid or reserved source-level constructs."""
 
+from .pure_operations import PURE_OPERATIONS
 from .ast import (
     Node, Program, LetStmt, AssignStmt, IfStmt, WhileStmt, ForStmt,
     ReturnStmt, ExprStmt, TryCatchStmt, FnDef, ContextBlock, AgentDef, SubAgentDef, PolicyDef, PolicyRule, SendStmt, ReceiveBlock, ReceivePattern,
@@ -886,9 +887,9 @@ class CognitiveCompiler:
                 self._visit(arg)
             # Проверяем: это builtin host call или пользовательская fn?
             builtins = {"print", "len", "str", "int", "float", "bool",
-                        "range", "llm", "time", "random", "uuid",
+                        "range", "llm", "time", "random", "uuid", "run_syn",
                         "create_state_checkpoint"}
-            if node.callee.name in builtins:
+            if node.callee.name in builtins or node.callee.name in PURE_OPERATIONS:
                 self._emit("CALL_HOST", node.callee.name, len(node.args))
             else:
                 # Загружаем функцию-объект и вызываем

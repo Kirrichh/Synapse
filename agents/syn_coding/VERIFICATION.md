@@ -1,3 +1,74 @@
+# Recurrence verification
+
+Base PR revision `208bfb79d986291b47e1dacdeafb817921b6b001`. Agent SHA-256
+`fc981334cc185598548fa8bd9c605ca55ab6fcdaf899fcd6783c931f8810b330`.
+Linux, Python 3.12.14. All changes to product behaviour are in `agent.syn`.
+The original profile, STDIO and carry files and the Synapse core are unchanged.
+
+## CLI and Gold
+
+The held-out trials shared one task hash, source and verification commands.
+The training task gave a formula and an unnamed operation ("parameter a").
+The held-out task asked for a common ratio in a different module with a
+different function name and no source lesson. The oracle checked 16 input
+pairs including zero and exponent 70.
+
+| Trial | Decision | Gold outcome | Calls |
+| --- | --- | --- | ---: |
+| Source lesson | LOCAL_RECURRENCE_SYNTHESIS | FULL | 0 |
+| Transferred, decision-bound C1 success | LOCAL_RECURRENCE_RECALL | FULL | 0 |
+| Same held-out input with empty memory | NO_SUPPORTED_PROCEDURE | NO_CANDIDATE | 0 |
+| Same input after forgetting the recurrence | NO_SUPPORTED_PROCEDURE | NO_CANDIDATE | 0 |
+
+All four reopened terminal results matched their initial results. The
+verified sample entered memory on the next invocation. Forgetting removed
+both dependent episodes and both samples. No project task worktree changed.
+The separate rejection test checked that a missing oracle verdict permits
+a subsequent completed decision without adding a label.
+
+Reproduce the two full-route cases and the 21 durable CLI checks with
+`python -B -m pytest -q -p no:cacheprovider acceptance/syn_agent/test_recurrence_transfer.py acceptance/syn_agent/test_learning.py::test_check_failure_without_oracle_is_not_a_training_label acceptance/syn_agent/test_study_transitions.py`.
+Full-route cases use an isolated loopback provider fixture. The durable
+checks exercise individual language transitions, including rejection of
+malformed math, signed or fractional seeds, strings containing apparent
+comments and stubs, conflicting descriptions and multi-file forgetting.
+
+A separate arithmetic sweep compared the eight generated loop templates
+against closed forms for both operations, both seeds and both initial
+indices. Each template was checked for 32 parameters and 101 indices, with
+two out-of-domain checks. All 25,856 computations and 16 refusals matched.
+The sweep used isolated CLI decisions and checked the exact generated
+function templates before execution.
+
+## Mutation scope
+
+Fifteen isolated language mutations were evaluated through durable CLI runs
+on disposable copies. The controls used the same inputs as the mutants.
+Removing source episode retention, promotion, recall, the decision binding,
+seed matching, negative-evidence refusal or null-verdict handling changed
+the expected decision, retained rule or runtime outcome. Other detected
+changes bypassed stub checking, subscript grouping, index conflict checks,
+prose grouping, the index offset or signed seed handling, dropped composition
+dependencies or failed to forget a rule. The last fault produced a refusal
+during memory validation. These are targeted checks, separate from the
+historical campaign below.
+
+The three new catalog mutants were also exercised through the complete
+project route. Each produced the intended assertion failure. To repeat,
+run `python -B acceptance/syn_agent/mutations.py --jobs 1 --root <new-external-directory> --case recurrence-promotion --case recurrence-recall --case missing-oracle`.
+
+| Fault | Detected by | Mutated Syn SHA-256 |
+| --- | --- | --- |
+| Drop the rule when learning | Held-out transfer fails | `06d78b765fbd0afb1ee9a976bd5593652a760efed4d4714d0ff5cbfcae71e521` |
+| Disable recall | Held-out transfer fails | `c9cb075d543a008d1b332b81ccb5ec9b3ff1cc5bd94461fd48bd6b0226dcbe93` |
+| Require a boolean for an absent verdict | Next decision fails | `b8e000f2ffbe45147cde4fc205a67004a830b7e6398e42353f55855d8ece283f` |
+
+This is a targeted local record. The original `verification.json` and the
+following campaign describe the earlier agent version. The complete historical
+suite and mutation catalog were not rerun on this revision.
+
+---
+
 # Verification record
 
 Base Synapse revision: `32d61e27f8a5c16f18475a7a58071d2a8e3dcc46`.

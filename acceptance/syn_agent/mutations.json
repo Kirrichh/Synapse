@@ -104,8 +104,8 @@
     {
       "id": "local-diff",
       "path": "agent.syn",
-      "before": "let before = diff_body(material.text,\"-\",input.text_format.line_feed)",
-      "after": "let before = diff_body(material.text,\"+\",input.text_format.line_feed)",
+      "before": "let before = diff_body(original,\"-\",lf)",
+      "after": "let before = diff_body(original,\"+\",lf)",
       "case": "acceptance/syn_agent/test_local_planning.py::test_local_multiline_edit_is_verified_without_a_model[unicode]",
       "failure": [
         "constructed multiline patch did not satisfy the oracle"
@@ -267,7 +267,7 @@
     {
       "id": "compact-episode-dependency",
       "path": "agent.syn",
-      "before": "if episode.task == key or episode.fact_key == key {",
+      "before": "if depends_on(episode,key) {",
       "after": "if episode.task == key {",
       "case": "acceptance/syn_agent/test_state_lifecycle.py::test_compaction_preserves_weights_and_forget_removes_influence[LOCAL]",
       "failure": [
@@ -277,7 +277,7 @@
     {
       "id": "forget-learning-dependency",
       "path": "agent.syn",
-      "before": "for sample in memo.samples { if sample.task != key and sample.fact_key != key { samples = samples + [sample] } }",
+      "before": "for sample in memo.samples { if not depends_on(sample,key) { samples = samples + [sample] } }",
       "after": "for sample in memo.samples { if sample.task != key { samples = samples + [sample] } }",
       "case": "acceptance/syn_agent/test_state_lifecycle.py::test_compaction_preserves_weights_and_forget_removes_influence[LOCAL]",
       "failure": [
@@ -362,6 +362,36 @@
       "case": "acceptance/syn_agent/test_memory_details.py::test_immutable_fact_identity_and_forget_tombstone[revival]",
       "failure": [
         "immutable fact or forgotten key was revived"
+      ]
+    },
+    {
+      "id": "recurrence-promotion",
+      "path": "agent.syn",
+      "before": "observation.rule = episode.rule",
+      "after": "observation.label = label",
+      "case": "acceptance/syn_agent/test_recurrence_transfer.py::test_recurrence_learn_then_transfer",
+      "failure": [
+        "learned recurrence did not transfer"
+      ]
+    },
+    {
+      "id": "recurrence-recall",
+      "path": "agent.syn",
+      "before": "return recall_rule(memo,task)",
+      "after": "return absent",
+      "case": "acceptance/syn_agent/test_recurrence_transfer.py::test_recurrence_learn_then_transfer",
+      "failure": [
+        "learned recurrence did not transfer"
+      ]
+    },
+    {
+      "id": "missing-oracle",
+      "path": "agent.syn",
+      "before": "if feedback.oracle == null {",
+      "after": "if false {",
+      "case": "acceptance/syn_agent/test_learning.py::test_check_failure_without_oracle_is_not_a_training_label",
+      "failure": [
+        "missing verdict broke the next decision"
       ]
     }
   ]

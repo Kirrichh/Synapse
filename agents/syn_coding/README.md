@@ -81,6 +81,74 @@ Mode, procedure definitions, source and configuration are fixed at admission.
 There is no new direct model connection, tool dispatch or execution route.
 Both modes declare existing-file modification capability only.
 
+## Learning a bounded recurrence in LOCAL
+
+With no applicable declared plan, a single expected Python file can supply a
+lesson. Use an admitted LOCAL configuration with empty procedures and commands.
+For example, the task can ask the agent to implement a function as follows.
+
+```text
+Implement term_at in src/calc.py to return term b of the sequence with first term 1 and parameter a, for nonnegative integers a and b.
+```
+
+The delivered module can contain this comment and stub, with an empty line
+after the raise statement.
+
+```python
+# u_j = u_{j-1} * r; u_0 = 1.
+def term_at(a, b):
+    raise NotImplementedError
+
+```
+
+The task may name a common ratio or common difference explicitly. With just
+`parameter a`, the source must establish the operation. The supported grammar
+also accepts addition, LaTeX multiplication, and paired English clauses such
+as "The next term equals the previous term plus the common difference. The
+first term has index zero." The two clauses must be adjacent parts of a single
+description. The task selects a seed of 0 or 1. Index qualifiers include
+`(0-indexed)`, `(one-based)` and their numeric or word equivalents. The domain
+is a >= 0 and b >= the initial index. An index of 1 therefore excludes b = 0.
+The implementation counts down b minus the starting index in a linear loop.
+
+Only a module of comment lines, empty lines and one exact two-argument stub is
+eligible. This intentionally excludes docstrings and other executable syntax.
+The source is limited to 4,096 characters, lesson comment lines to 240 and the
+task to 512. The grammar is intentionally narrow. Unsupported material or
+conflicts can cause abstention. Source text is never evaluated as a formula.
+A separate `# syn-study` format uses 3–8 bounded examples and hints to select
+one terminating loop from a finite set. Such examples do not establish a
+transferable recurrence.
+
+### How to use prior evidence
+
+1. Submit the first task through the ordinary project route. A candidate from
+   a source rule records `LOCAL_RECURRENCE_SYNTHESIS` and source line numbers.
+   At this point the episode is provisional.
+2. After independent verification, use the existing handoff command below.
+   Admit the exported configuration for the next invocation. Syn checks the
+   feedback against the submitted decision, task and proposal. A missing
+   oracle verdict after a rejected check yields no label.
+3. On a new stub without a lesson, supply the same seed and operation using
+   `common ratio a` or `common difference a`. The function name and file can
+   change. A unique compatible positive source rule supplies the index. The
+   decision records `LOCAL_RECURRENCE_RECALL` with C1 evidence references.
+   Contradictory matching indices, negative source evidence and compacted
+   bases prevent reuse. A reused proposal receives fresh verification and
+   cannot become an independent source lesson.
+4. To revoke the rule, send a `FORGET` command with the key
+   `recurrence.<multiply|add>.<index>.<seed>`, for example
+   `recurrence.multiply.0.1`. Its dependent episodes and samples are removed.
+   Declared procedure weights remain bound to the policy hash. Synthesized
+   rules use the separate `syn-agent.recurrence/v1` contract and the admitted
+   namespace. Only import state from a trusted operator handoff. The Syn
+   program has no independent access to the evidence store.
+
+Several declared procedures can also supply one edit each for different
+required paths. LOCAL requires complete coverage and rejects disagreeing
+edits to the same path. A joint decision tracks all contributing fact keys.
+Its verdict cannot train an individual contributor as if it acted alone.
+
 ## Learning and transfer
 
 Each proposal has eight binary features: bias, one alternative, one edit,
@@ -239,7 +307,10 @@ exact-action evidence, not fabricated transferable procedure learning.
 
 ## Verification
 
-The acceptance layer is `acceptance/syn_agent/`. It creates invented disposable
+The acceptance layer is `acceptance/syn_agent/`. The recurrence transfer test
+uses the full project route. The separate study transition checks supply
+synthetic bindings to the durable CLI and make no Gold claims.
+The full experiment harness creates invented disposable
 repositories, freezes an admitted agent package, runs the complete project
 route, and reads only completed evidence. Controlled provider replies exist
 only in acceptance; C1 checks, oracle execution, retained artifacts, approval
@@ -249,7 +320,7 @@ and recovery use the unchanged Synapse implementation.
 PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 \
 python -B -m pytest -q -p no:cacheprovider \
   --basetemp=/absolute/path/outside/the/repository/agent-tests \
-  acceptance/syn_agent/test_transfer.py
+  acceptance/syn_agent/test_recurrence_transfer.py
 ```
 
 Run the other test files in separate processes. `mutations.py` runs isolated

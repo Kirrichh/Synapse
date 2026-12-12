@@ -37,7 +37,8 @@ def test_check_failure_without_oracle_is_not_a_training_label(tmp_path):
     assert failed["outcome"] != "FULL" and failed["c1_status"] != "GOLD_ORACLE_UNRESOLVED", "fixture failed at the wrong boundary"
     next_model = carry(tmp_path / "failed")
     next_model["explore_every"] = 0
-    _, agent = run(tmp_path / "next", next_model, variant="heldout")
+    resumed, agent = run(tmp_path / "next", next_model, variant="heldout")
+    assert resumed["agent_status"] == "COMPLETED" and agent["transitions"], "missing verdict broke the next decision"
     assert agent["memory"]["samples"] == [] and agent["memory"]["policy_weights"] == [], "non-oracle failure became training evidence"
 
 

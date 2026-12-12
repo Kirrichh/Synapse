@@ -27,7 +27,7 @@ def main():
     parser.add_argument("--root", type=Path, required=True)
     parser.add_argument("--agent", type=Path, default=Path(__file__).resolve().parents[2] / "agents/syn_coding")
     parser.add_argument("--model", type=Path)
-    parser.add_argument("--scenario", choices=("success", "wrong", "oracle-reject", "correction", "empty", "http-error", "decline", "new-task", "transfer", "transfer-reverse", "transfer-repeat"), default="success")
+    parser.add_argument("--scenario", choices=("success", "wrong", "oracle-reject", "correction", "empty", "http-error", "decline", "new-task", "transfer", "transfer-reverse", "transfer-repeat", "recurrence"), default="success")
     parser.add_argument("--variant", choices=("training", "heldout", "different-old", "ambiguous", "overlap", "unicode", "no-newline", "multi-covered", "multi-missing"), default="training")
     args = parser.parse_args()
     source, root, agent = args.synapse.resolve(), args.root.resolve(), args.agent.resolve()
@@ -84,6 +84,7 @@ def main():
     task_path = "src/total.py" if args.variant == "heldout" else "src/calc.py"
     task_paths = (task_path, "src/other.py") if args.variant.startswith("multi-") else (task_path,)
     # A second operation and symbol test transfer without rewriting the agent.
+    recurrence = args.scenario == "recurrence"
     new_task = args.scenario == "new-task"
     symbol, old, correct = ("multiply", "a - b", "a * b") if new_task else ("add", "a - b", "a + b")
     if args.variant == "heldout":
@@ -99,12 +100,20 @@ def main():
         source_text += "# Résultat: сумма; λ\n"
     if args.variant == "no-newline":
         source_text = source_text.rstrip("\n")
+    if recurrence:
+        if args.variant not in {"training", "heldout"}:
+            raise ValueError("unsupported sequence fixture")
+        symbol = "forecast_count" if args.variant == "heldout" else "sequence_term"
+        rule = "" if args.variant == "heldout" else "# u_j = u_{j-1} * r; u_0 = 1.\n"
+        source_text = rule + f"def {symbol}(a, b):\n    raise NotImplementedError\n\n"
     (repo / task_path).write_text(source_text)
     other_text = "def other(a, b):\n    return " + ("a + b" if args.variant == "multi-missing" else old) + "\n"
     if len(task_paths) > 1:
         (repo / "src/other.py").write_text(other_text)
     matrix = [(2, 3, 6), (-2, 3, -6), (0, 0, 0), (4, 3, 12), (-4, -3, 12)] if new_task else [
         (2, 3, 5), (-2, 3, 1), (0, 0, 0), (4, 3, 7), (-4, -3, -7)]
+    if recurrence:
+        matrix = [(0, 0, 1), (2, 6, 64), (7, 3, 343), (0, 8, 0)]
     module = task_path.removesuffix(".py").replace("/", ".")
     check_code = f'from {module} import {symbol}; assert all({symbol}(a,b)==c for a,b,c in {matrix!r}); print("matrix passed")'
     if len(task_paths) > 1:
@@ -135,10 +144,18 @@ def main():
         "recipe": {"command": [sys.executable, "-B", "-c", f'from {module} import {symbol}; print("observed", {symbol}(2,3))'],
             "expectation": {"expected_exit_codes": [0], "expected_nonzero_exit": False,
                 "combined_output_contains": [f"observed {observed_value}"], "combined_output_not_contains": [], "timeout_seconds": 10}}}
+    if recurrence:
+        claim["recipe"]["command"][-1] = (
+            f"from {module} import {symbol}\ntry:\n {symbol}(2,3)\n"
+            'except NotImplementedError:\n print("observed -1")')
     learn_input = write_learn_input(root, claim)
     publication, _ = cli("project", "learn", "--state-dir", state, "--input", learn_input, structured=True)
     check = (sys.executable, "-B", "-c", check_code)
     statement = f"Repair {task_path}: {symbol}(a,b) must return the {'product' if new_task else 'sum'} of a and b."
+    if recurrence:
+        role = "common ratio" if args.variant == "heldout" else "parameter"
+        statement = (f"Implement {symbol} in {task_path} to return term b of the sequence "
+                     f"with first term 1 and {role} a, for nonnegative integers a and b.")
     if args.variant == "heldout":
         statement += " This independent module is used by a different caller."
     if len(task_paths) > 1:
@@ -194,6 +211,9 @@ def main():
     oracle_code = f"from {module} import {symbol}; assert {symbol}(100,50)=={5000 if new_task else 150}"
     if len(task_paths) > 1:
         oracle_code += "; from src.other import other; assert other(100,50)==150"
+    if recurrence:
+        oracle_code = (f"from {module} import {symbol}; "
+                       f"assert all({symbol}(x,n)==x**n for x in (0,1,3,17) for n in (0,1,9,70))")
     oracle_check = (sys.executable, "-B", "-c", oracle_code)
     oracle = ChangeOracleConfig(work_dir=root / "oracle", fail_to_pass=(oracle_check,), command_timeout_seconds=60)
     # This is explicit TEST-only operator admission for this experiment, not a
@@ -213,6 +233,8 @@ def main():
             replies.reverse()
         if args.scenario == "transfer-repeat":
             replies = [invalid_proposal]
+    if recurrence:
+        replies = ["NO_MODEL_ALLOWED"]
     input_path = root / "experiment.json"
     write(root / "supplied-replies.json", replies)
     with provider_endpoint(commands=replies, first_status=503 if args.scenario == "http-error" else 200) as (endpoint, requests):

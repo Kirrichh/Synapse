@@ -165,7 +165,7 @@ fn check_memory(memo, namespace) {
     }
     let episode_ids = []
     for episode in memo.episodes {
-        assert type(episode) == "dict" and len(episode) == 13, "episode shape"
+        assert type(episode) == "dict" and len(episode) == 13 + int(has(episode,"basis_keys")) + int(has(episode,"rule")), "episode shape"
         assert not has(episode_ids,episode.id), "duplicate episode"
         episode_ids = episode_ids + [episode.id]
         valid_vector(episode.features)
@@ -180,7 +180,7 @@ fn check_memory(memo, namespace) {
     }
     let sample_ids = []
     for sample in memo.samples {
-        assert type(sample) == "dict" and len(sample) == 10, "sample shape"
+        assert type(sample) == "dict" and len(sample) == 10 + int(has(sample,"basis_keys")) + int(has(sample,"rule")), "sample shape"
         assert not has(sample_ids,sample.id), "duplicate training evidence"
         sample_ids = sample_ids + [sample.id]
         assert type(sample.label) == "int" and (sample.label == 1 or sample.label == -1), "training label"
@@ -221,6 +221,14 @@ fn store_fact(memo, command) {
     memo.facts = memo.facts + [{"id":command.id,"key":command.key,"value":command.value, "source":command.source,"replaces":command.replaces,"tick":memo.clock,"visibility":"LOCAL_ONLY"}]
     return memo
 }
+fn depends_on(record, key) {
+    if record.task == key or record.fact_key == key { return true }
+    if has(record,"rule") {
+        if recurrence_key(record.rule) == key { return true }
+    }
+    if has(record,"basis_keys") { return has(record.basis_keys,key) }
+    return false
+}
 fn forget_key(memo, key) {
     assert type(key) == "str" and len(key) > 0 and len(key) <= 128, "forget key"
     if not has(memo.forgotten,key) {
@@ -231,10 +239,10 @@ fn forget_key(memo, key) {
     for fact in memo.facts { if fact.key != key { retained = retained + [fact] } }
     memo.facts = retained
     let episodes = []
-    for episode in memo.episodes { if episode.task != key and episode.fact_key != key { episodes = episodes + [episode] } }
+    for episode in memo.episodes { if not depends_on(episode,key) { episodes = episodes + [episode] } }
     memo.episodes = episodes
     let samples = []
-    for sample in memo.samples { if sample.task != key and sample.fact_key != key { samples = samples + [sample] } }
+    for sample in memo.samples { if not depends_on(sample,key) { samples = samples + [sample] } }
     if len(samples) != len(memo.samples) {
         memo.weights = train(samples)
         memo.policy_weights = policy_weights(samples)
@@ -277,7 +285,7 @@ fn compact_key(memo, key) {
         } else { retained = retained + [fact] }
     }
     for episode in memo.episodes {
-        if episode.task == key or episode.fact_key == key {
+        if depends_on(episode,key) {
             removed = true
             if episode.outcome == "VERIFIED_SUCCESS" { success = true }
             if episode.outcome == "VERIFIED_FAILURE" { failure = true }
@@ -288,7 +296,7 @@ fn compact_key(memo, key) {
     // Samples already contain only bounded features, labels and evidence hashes.
     // Compaction keeps those lessons and weights; it deletes no training basis.
     for sample in memo.samples {
-        if sample.task == key or sample.fact_key == key {
+        if depends_on(sample,key) {
             if sample.label == 1 { success = true } else { failure = true }
         }
     }
@@ -377,7 +385,14 @@ fn receive_feedback(memo, feedback) {
     valid_hash(feedback.source)
     valid_hash(feedback.task)
     valid_hash(feedback.proposal)
-    assert type(feedback.oracle) == "bool" and type(feedback.infra) == "bool", "feedback observation types"
+    assert type(feedback.infra) == "bool", "feedback infrastructure type"
+    // A check can reject the candidate before the independent oracle runs.
+    // The operator retains that decision with no verdict or training label.
+    if feedback.oracle == null {
+        assert feedback.c1 == "GOLD_NO_CANDIDATE" or feedback.infra, "missing verdict"
+        return memo
+    }
+    assert type(feedback.oracle) == "bool", "feedback observation types"
     if has(memo.forgotten,feedback.task) { return memo }
     // The operator transport exports only a record bound by canonical resume.
     // The model cannot submit feedback or assign itself a verified outcome.
@@ -408,7 +423,13 @@ fn receive_feedback(memo, feedback) {
     if label == -1 { episode.outcome = "VERIFIED_FAILURE" }
     episode.source = feedback.source
     assert len(memo.samples) < 128, "learning capacity; explicit forgetting required"
-    memo.samples = memo.samples + [{"id":feedback.source,"task":feedback.task,"proposal":feedback.proposal,"features":episode.features,"label":label,"source":feedback.source, "procedure":episode.procedure,"contract":episode.contract,"fact_key":episode.fact_key,"fact_id":episode.fact_id}]
+    let observation = {"id":feedback.source,"task":feedback.task,"proposal":feedback.proposal,"features":episode.features,"label":label,"source":feedback.source, "procedure":episode.procedure,"contract":episode.contract,"fact_key":episode.fact_key,"fact_id":episode.fact_id}
+    if has(episode,"rule") {
+        assert has(feedback,"decision"), "source lesson requires a decision-bound observation"
+        observation.rule = episode.rule
+    }
+    if has(episode,"basis_keys") { observation.basis_keys = episode.basis_keys }
+    memo.samples = memo.samples + [observation]
     memo.weights = train(memo.samples)
     memo.policy_weights = policy_weights(memo.samples)
     return memo
@@ -428,14 +449,26 @@ fn remember_decision(memo, event, vector, estimate, status, review) {
         i = i + 1
     }
     memo.clock = memo.clock + 1
-    memo.episodes = kept + [{"id":identity,"task":event.task_sha256,"proposal":event.proposal_sha256, "features":vector,"score":estimate,"decision":status,"outcome":"PROPOSED","source":"","tick":memo.clock, "procedure":review.procedure,"contract":review.contract,"fact_key":review.fact_key,"fact_id":review.fact_id}]
+    let episode = {"id":identity,"task":event.task_sha256,"proposal":event.proposal_sha256, "features":vector,"score":estimate,"decision":status,"outcome":"PROPOSED","source":"","tick":memo.clock, "procedure":review.procedure,"contract":review.contract,"fact_key":review.fact_key,"fact_id":review.fact_id}
+    if has(review,"rule") { episode.rule = review.rule }
+    if has(review,"basis_keys") { episode.basis_keys = review.basis_keys }
+    memo.episodes = kept + [episode]
     return memo
 }
 
 // Review procedures own local decision semantics only. Their result never
 // rewrites the model's proposal or extends the broker's public conversation.
 fn check_selection(record, forgotten) {
+    validate_rule(record,forgotten)
     assert type(record.procedure) == "str" and len(record.procedure) > 0 and len(record.procedure) <= 64, "procedure identity"
+    if has(record,"basis_keys") {
+        assert record.procedure == "public" and type(record.basis_keys) == "list" and len(record.basis_keys) > 0 and len(record.basis_keys) <= 8, "composed review basis"
+        let seen = []
+        for key in record.basis_keys {
+            assert type(key) == "str" and len(key) > 0 and len(key) <= 128 and not has(forgotten,key) and not has(seen,key), "invalid composed basis key"
+            seen = seen + [key]
+        }
+    }
     if record.procedure == "public" {
         assert record.contract == "" and record.fact_key == "" and record.fact_id == "", "public review has no memory basis"
     } else {
@@ -696,6 +729,587 @@ fn diff_body(text, marker, line_feed) {
     }
     return {"text":result,"lines":lines}
 }
+fn local_diff(path, original, rewritten, lf) {
+    let before = diff_body(original,"-",lf)
+    let after = diff_body(rewritten,"+",lf)
+    return "diff --git a/" + path + " b/" + path + lf + "--- a/" + path + lf + "+++ b/" + path + lf + "@@ -1," + str(before.lines) + " +1," + str(after.lines) + " @@" + lf + before.text + after.text
+}
+// A lesson is scoped source data, not executable instructions or evidence.
+// Supported lessons constrain a small, terminating two-register search.
+fn study_number(token) {
+    if len(token) == 0 or len(token) > 4 { return {"ok":false,"value":0} }
+    let negative = false
+    let at = 0
+    let value = 0
+    for character in token {
+        if at == 0 and character == "-" {
+            negative = true
+        } else {
+            let digit = 0
+            let found = false
+            for symbol in "0123456789" {
+                if character == symbol { found = true }
+                if not found { digit = digit + 1 }
+            }
+            if not found { return {"ok":false,"value":0} }
+            value = value * 10 + digit
+        }
+        at = at + 1
+    }
+    if token == "-" or value > 256 { return {"ok":false,"value":0} }
+    if negative { value = -value }
+    return {"ok":true,"value":value}
+}
+fn study_example(text) {
+    let values = []
+    let token = ""
+    for character in text + " " {
+        if character == " " {
+            if len(token) > 0 {
+                let number = study_number(token)
+                if not number.ok or len(values) >= 3 { return [] }
+                values = values + [number.value]
+                token = ""
+            }
+        } else { token = token + character }
+    }
+    if len(values) != 3 { return [] }
+    return values
+}
+fn study_lesson(text, allowed_symbols, line_feed) {
+    let absent = {"reason":"NO_STUDY_LESSON"}
+    let invalid = {"reason":"INVALID_STUDY_LESSON"}
+    let active = false
+    let completed = false
+    let name = ""
+    let mode = ""
+    let hints = []
+    let examples = []
+    let inputs = []
+    let line = ""
+    for character in text {
+        if character == line_feed {
+            if starts_with(line,"# syn-study ") {
+                if active or completed { return invalid }
+                let index = 0
+                for c in line {
+                    if index >= 12 { name = name + c }
+                    index = index + 1
+                }
+                if len(name) < 3 or len(name) > 64 or not has(allowed_symbols,name) { return invalid }
+                for c in name {
+                    if not ((c >= "a" and c <= "z") or (c >= "0" and c <= "9") or c == "_") { return invalid }
+                }
+                if not (item(name,0) >= "a" and item(name,0) <= "z") { return invalid }
+                active = true
+            } else {
+                if active {
+                    if line == "# end-study" {
+                        active = false
+                        completed = true
+                    } else {
+                        if line == "# inputs: signed" or line == "# inputs: nonnegative" {
+                            if mode != "" { return invalid }
+                            mode = line
+                        } else {
+                            if starts_with(line,"# hints: ") and len(line) <= 160 {
+                                if len(hints) > 0 { return invalid }
+                                hints = terms(line)
+                            } else {
+                                if not starts_with(line,"# case: ") or len(line) > 40 or len(examples) >= 8 { return invalid }
+                                let tail = ""
+                                let index = 0
+                                for c in line {
+                                    if index >= 8 { tail = tail + c }
+                                    index = index + 1
+                                }
+                                let data = study_example(tail)
+                                if len(data) != 3 { return invalid }
+                                let pair = [item(data,0),item(data,1)]
+                                if has(inputs,pair) { return invalid }
+                                inputs = inputs + [pair]
+                                examples = examples + [data]
+                            }
+                        }
+                    }
+                }
+            }
+            line = ""
+        } else { line = line + character }
+    }
+    if not active and not completed { return absent }
+    if active or mode == "" or len(hints) == 0 or len(examples) < 3 { return invalid }
+    let signed = mode == "# inputs: signed"
+    if not signed {
+        for data in examples {
+            if item(data,0) < 0 or item(data,1) < 0 { return invalid }
+        }
+    }
+    return {"reason":"STUDY_LESSON","name":name,"signed":signed,"hints":hints,"examples":examples}
+}
+fn study_fits(candidate, examples, signed) {
+    for data in examples {
+        let a = item(data,0)
+        let y = item(data,1)
+        if signed {
+            a = abs(a)
+            y = abs(y)
+        }
+        let x = candidate.seed
+        if x == -1 { x = a }
+        // Every admitted update strictly decreases positive y. On the bounded
+        // samples the loop cannot run more than 256 rounds.
+        while y > 0 {
+            let next_x = y
+            if candidate.update == "add" { next_x = x + a }
+            if candidate.update == "multiply" { next_x = x * a }
+            if candidate.update == "hold" { next_x = x }
+            let next_y = y - 1
+            if candidate.reduce == "remainder" { next_y = x % y }
+            if candidate.reduce == "halve" { next_y = int(y / 2) }
+            if abs(next_x) > 65536 { return false }
+            x = next_x
+            y = next_y
+        }
+        if x != item(data,2) { return false }
+    }
+    return true
+}
+// Parse a bounded class of first-order recurrences; source text is only data.
+// Keep ordered tokens, since lexical overlap cannot distinguish index or role.
+fn recurrence_tokens(text, math) {
+    let result = []
+    let word = ""
+    for c in lower_text(text) + " " {
+        let alnum = (c >= "a" and c <= "z") or (c >= "0" and c <= "9")
+        if alnum or (not math and c == "_") { word = word + c } else {
+            if len(word) > 0 { result = result + [word]
+                word = "" }
+            if math and has(["_","=","-","+","*",";",".","^","/","(",")"],c) {
+                result = result + [c]
+            }
+        }
+    }
+    return result
+}
+fn recurrence_at(words, phrase, at) {
+    if at + len(phrase) > len(words) { return false }
+    let i = at
+    for word in phrase {
+        if item(words,i) != word { return false }
+        i = i + 1
+    }
+    return true
+}
+fn recurrence_letter(word) {
+    return len(word) == 1 and word >= "a" and word <= "z"
+}
+fn recurrence_task(statement, path) {
+    let absent = {"ok":false}
+    if len(statement) > 512 { return absent }
+    let words = recurrence_tokens(statement,false)
+    if len(words) < 10 { return absent }
+    let name = item(words,1)
+    if len(name) < 3 or len(name) > 64 or not recurrence_letter(item(name,0)) { return absent }
+    // Preserve punctuation until the entire mathematical clause has matched.
+    let prefix = "implement " + name + " in " + path + " to return term b"
+    let text = lower_text(statement)
+    if not starts_with(text,prefix) { return absent }
+    let index = -1
+    for base in ["zero","one","0","1"] {
+        for suffix in ["-indexed","-based"] {
+            let marked = prefix + " (" + base + suffix + ")"
+            if starts_with(text,marked) {
+                prefix = marked
+                index = 0
+                if base == "one" or base == "1" { index = 1 }
+            }
+        }
+    }
+    prefix = prefix + " of the sequence with first term "
+    for seed in [0,1] {
+        for role in ["common ratio","common difference","parameter"] {
+            let clause = prefix + str(seed) + " and " + role + " a, for nonnegative integers a and b."
+            let tail = ""
+            if starts_with(text,clause) {
+                let at = 0
+                for c in text {
+                    if at >= len(clause) { tail = tail + c }
+                    at = at + 1
+                }
+                if starts_with(tail," require b >= 1.") {
+                    if index == 0 { return absent }
+                    index = 1
+                    let rest = ""
+                    at = 0
+                    for c in tail {
+                        if at >= len(" require b >= 1.") { rest = rest + c }
+                        at = at + 1
+                    }
+                    tail = rest
+                }
+                // Descriptive context may follow a complete task. Reject any
+                // extra numbers, qualifiers, punctuation or domain changes.
+                if tail != "" {
+                    if not starts_with(tail," ") or not ends_with(tail,".") { return absent }
+                    for c in tail {
+                        if not ((c >= "a" and c <= "z") or c == " " or c == ".") { return absent }
+                    }
+                    for word in recurrence_tokens(tail,false) {
+                        if has(["term","sequence","ratio","difference","index","indexed","based","zero","one","not","except","return","instead","must","only","without","never","b","negative","positive","multiply","add","subtract","divide","plus","minus","start","initial","first"],word) { return absent }
+                    }
+                }
+                let op = ""
+                if role == "common ratio" { op = "multiply" }
+                if role == "common difference" { op = "add" }
+                return {"ok":true,"name":name,"seed":seed,"update":op,"index":index}
+            }
+        }
+    }
+    return absent
+}
+fn recurrence_equation(line) {
+    // Refuse unknown glyphs instead of erasing a meaningful operator.
+    for c in line {
+        let alnum = (c >= "a" and c <= "z") or (c >= "0" and c <= "9")
+        if not alnum and not has(["#"," ","_","{","}","=","-","+","*",";","." ,"\"],c) { return {} }
+    }
+    let words = recurrence_tokens(line,true)
+    let absent = {}
+    if len(words) < 17 or len(words) > 19 { return absent }
+    let series = item(words,0)
+    let index = item(words,2)
+    if not recurrence_letter(series) or not recurrence_letter(index) or series == index { return absent }
+    if not recurrence_at(words,[series,"_",index,"=",series,"_",index,"-","1"],0) { return absent }
+    let op = item(words,9)
+    let update = ""
+    if op == "cdot" or op == "times" or op == "*" { update = "multiply" }
+    if op == "+" { update = "add" }
+    let parameter = item(words,10)
+    if update == "" or not recurrence_letter(parameter) or parameter == series or parameter == index { return absent }
+    if not recurrence_at(words,[";",series,"_"],11) or item(words,15) != "=" { return absent }
+    let initial_index = item(words,14)
+    if initial_index != "0" and initial_index != "1" { return absent }
+    let base_value = item(words,16)
+    if not recurrence_letter(base_value) and not has(["0","1"],base_value) { return absent }
+    if base_value == parameter or base_value == index { return absent }
+    if len(words) == 18 {
+        if item(words,17) != "." { return absent }
+    }
+    if len(words) == 19 and not recurrence_at(words,["text","."],17) { return absent }
+    let compact = ""
+    for c in line { if c != " " { compact = compact + c } }
+    let operator = op
+    if op == "cdot" or op == "times" { operator = "\" + op }
+    let exact = "#" + series + "_" + index + "=" + series + "_{" + index + "-1}" + operator + parameter + ";" + series + "_" + initial_index + "=" + base_value
+    if compact != exact and compact != exact + "." and compact != exact + "\text{.}" { return absent }
+    let seed = -1
+    if base_value == "0" { seed = 0 }
+    if base_value == "1" { seed = 1 }
+    return {"update":update,"index":int(initial_index),"seed":seed}
+}
+fn recurrence_sentence(line) {
+    for c in lower_text(line) {
+        if not ((c >= "a" and c <= "z") or c == "0" or c == "1" or c == " " or c == "#") { return {} }
+    }
+    let words = recurrence_tokens(line,false)
+    let text = ""
+    for word in words { text = text + word + " " }
+    // Match complete positive clauses, not the occurrence of a keyword.
+    let update = ""
+    for prefix in ["each next term ","each subsequent term ","the next term "] {
+        if text == prefix + "equals the previous term multiplied by the common ratio " or text == prefix + "is obtained by multiplying the preceding term by the common ratio " { update = "multiply" }
+        if text == prefix + "equals the previous term plus the common difference " or text == prefix + "is obtained by adding the common difference to the preceding term " { update = "add" }
+    }
+    if update != "" { return {"update":update} }
+    for prefix in ["the first term has index ","the initial term has index ","the sequence starts at index "] {
+        if text == prefix + "zero " or text == prefix + "0 " { return {"index":0} }
+        if text == prefix + "one " or text == prefix + "1 " { return {"index":1} }
+    }
+    return {}
+}
+// The supported module consists of comment lines and one exact stub.
+// Any other Python syntax (including triple-quoted strings) is outside scope.
+fn stub_document(text, name, lf) {
+    let line = ""
+    let phase = 0
+    for c in text {
+        if c != lf { line = line + c } else {
+            if phase == 1 {
+                if line != "    raise NotImplementedError" { return false }
+                phase = 2
+            } else {
+                if phase == 0 and line == "def " + name + "(a, b):" {
+                    phase = 1
+                } else {
+                    if line != "" and not starts_with(line,"#") { return false }
+                }
+            }
+            line = ""
+        }
+    }
+    return phase == 2 and line == ""
+}
+fn recurrence_key(rule) {
+    return "recurrence." + rule.update + "." + str(rule.index) + "." + str(rule.seed)
+}
+fn validate_rule(row, forgotten) {
+    if not has(row,"rule") { return true }
+    let rule = row.rule
+    assert row.procedure == "public" and not has(row,"basis_keys"), "recurrence ownership"
+    assert type(rule) == "dict" and len(rule) == 4, "recurrence shape"
+    assert rule.update == "multiply" or rule.update == "add", "recurrence operation"
+    assert type(rule.seed) == "int" and has([0,1],rule.seed), "recurrence seed"
+    assert type(rule.index) == "int" and has([0,1],rule.index), "recurrence index"
+    assert rule.schema == "syn-agent.recurrence/v1", "unknown recurrence contract"
+    assert not has(forgotten,recurrence_key(rule)), "forgotten recurrence"
+    return true
+}
+// Only independently labelled source lessons are reusable. A transferred patch
+// cannot create a fresh source lesson just by receiving another positive label.
+fn recall_rule(memo, task) {
+    let absent = {"reason":"NO_STUDY_LESSON"}
+    if task.update == "" { return absent }
+    let chosen = {}
+    let refs = []
+    for sample in memo.samples {
+        if has(sample,"rule") {
+            let rule = sample.rule
+            if task.update == rule.update and task.seed == rule.seed and (task.index == -1 or task.index == rule.index) {
+                for trace in memo.traces {
+                    if trace.key == recurrence_key(rule) or trace.key == sample.task {
+                        return {"reason":"MEMORY_RECHECK_REQUIRED"}
+                    }
+                }
+                if sample.label < 0 { return {"reason":"RECURRENCE_CONFLICT"} }
+                if len(chosen) > 0 and chosen != rule { return {"reason":"RECURRENCE_CONFLICT"} }
+                chosen = rule
+                refs = refs + [sample.source]
+            }
+        }
+    }
+    if len(chosen) == 0 { return absent }
+    let evidence = {"kind":"verified_recurrence","operation":chosen.update,"initial_value":chosen.seed,"base_index":chosen.index,"evidence_refs":refs}
+    return {"reason":"STUDY_LESSON","name":task.name,"signed":false,"hints":[chosen.update,"decrement"],"examples":[],"rule":chosen,"reused":true,"observations":[evidence]}
+}
+fn recurrence_document(text, task, path, lf, memo) {
+    let absent = {"reason":"NO_STUDY_LESSON"}
+    let conflict = {"reason":"RECURRENCE_CONFLICT"}
+    let records = []
+    let line = ""
+    let number = 0
+    let partial = {}
+    let partial_line = 0
+    let described = false
+    let invalid_context = false
+    for c in text {
+        if c != lf { line = line + c } else {
+            number = number + 1
+            if starts_with(line,"#") and not starts_with(line,"# ") { return absent }
+            if starts_with(line,"# ") {
+                if len(line) > 240 { return absent }
+                let formula = recurrence_equation(line)
+                if len(formula) > 0 {
+                    if len(partial) > 0 { return conflict }
+                    records = records + [{"rule":formula,"lines":[number]}]
+                } else {
+                    if has(line,"=") { return absent }
+                    let clause = ""
+                    for ch in line + "." {
+                        if ch != "." { clause = clause + ch } else {
+                            let part = recurrence_sentence(clause)
+                            if len(part) > 0 {
+                                if len(partial) == 0 {
+                                    partial = part
+                                    partial_line = number
+                                } else {
+                                    if number > partial_line + 1 or has(partial,"index") == has(part,"index") { return conflict }
+                                    let lines = [partial_line]
+                                    if number != partial_line { lines = lines + [number] }
+                                    if has(part,"index") { partial.index = part.index } else { partial.update = part.update }
+                                    partial.seed = -1
+                                    records = records + [{"rule":partial,"lines":lines}]
+                                    partial = {}
+                                }
+                            } else {
+                                let tokens = recurrence_tokens(clause,false)
+                                if len(tokens) > 0 and len(partial) > 0 { return absent }
+                                if has(tokens,"not") or has(tokens,"never") or has(tokens,"incorrect") or has(tokens,"ignore") or has(clause,"¬") { invalid_context = true }
+                                if has(tokens,"term") or has(tokens,"sequence") or has(tokens,"index") or has(tokens,"ratio") or has(tokens,"difference") { described = true }
+                            }
+                            clause = ""
+                        }
+                    }
+                }
+            }
+            line = ""
+        }
+    }
+    if invalid_context { return absent }
+    if len(partial) > 0 {
+        if len(records) > 0 { return conflict }
+        return absent
+    }
+    if len(records) == 0 {
+        if described { return absent }
+        return recall_rule(memo,task)
+    }
+    let first = item(records,0).rule
+    if task.update != "" and first.update != task.update { return conflict }
+    if task.index != -1 and first.index != task.index { return conflict }
+    let witnesses = []
+    for record in records {
+        if record.rule.update != first.update or record.rule.index != first.index { return conflict }
+        if record.rule.seed != -1 and record.rule.seed != task.seed { return conflict }
+        if len(witnesses) + len(record.lines) > 16 { return absent }
+        witnesses = witnesses + record.lines
+    }
+    let rule = {"update":first.update,"seed":task.seed,"index":first.index,"schema":"syn-agent.recurrence/v1"}
+    if has(memo.forgotten,recurrence_key(rule)) { return absent }
+    let evidence = {"kind":"source_recurrence","path":path,"lines":witnesses,"base_index":first.index,"initial_value":task.seed,"operation":first.update,"parameter":"a","index_argument":"b"}
+    return {"reason":"STUDY_LESSON","name":task.name,"signed":false,"hints":[first.update,"decrement"],"examples":[],"rule":rule,"observations":[evidence]}
+}
+fn study_body(candidate, signed, offset, lf) {
+    let start = str(candidate.seed)
+    if candidate.seed == -1 { start = "a" }
+    let update = "y"
+    if candidate.update == "add" { update = "x + a" }
+    if candidate.update == "multiply" { update = "x * a" }
+    if candidate.update == "hold" { update = "x" }
+    let reduce = "y - 1"
+    if candidate.reduce == "remainder" { reduce = "x % y" }
+    if candidate.reduce == "halve" { reduce = "y // 2" }
+    let preamble = "    if a < 0 or b < 0:" + lf + "        raise ValueError" + lf
+    if signed { preamble = "    a, b = abs(a), abs(b)" + lf }
+    let counter = "b"
+    if offset == 1 {
+        preamble = "    if a < 0 or b < 1:" + lf + "        raise ValueError" + lf
+        counter = "b - 1"
+    }
+    return preamble + "    x, y = " + start + ", " + counter + lf + "    while y > 0:" + lf + "        x, y = " + update + ", " + reduce + lf + "    return x" + lf
+}
+fn plan_study(input, materials, paths, task_terms, empty, memo) {
+    if len(paths) != 1 { return empty }
+    let path = item(paths,0)
+    if not ends_with(path,".py") { return empty }
+    let lf = input.text_format.line_feed
+    for material in materials {
+        if material.path == path and len(material.text) <= 4096 {
+            let lesson = study_lesson(material.text,task_terms,lf)
+            if lesson.reason == "NO_STUDY_LESSON" {
+                let task = recurrence_task(input.task.statement,path)
+                if not task.ok { return empty }
+                lesson = recurrence_document(material.text,task,path,lf,memo)
+                if lesson.reason == "NO_STUDY_LESSON" { return empty }
+            }
+            if lesson.reason != "STUDY_LESSON" {
+                empty.reason = lesson.reason
+                return empty
+            }
+            if not stub_document(material.text,lesson.name,lf) {
+                empty.reason = "STUDY_TARGET_NOT_UNIQUE_STUB"
+                return empty
+            }
+            let reductions = []
+            for op in ["remainder","decrement","halve"] {
+                if has(lesson.hints,op) { reductions = reductions + [op] }
+            }
+            let updates = []
+            for op in ["transfer","add","multiply","hold"] {
+                if has(lesson.hints,op) { updates = updates + [op] }
+            }
+            // A documented rule constrains every free choice. Example lessons
+            // must instead distinguish a unique hypothesis on their own.
+            let fits = []
+            let offset = 0
+            let documented = has(lesson,"rule")
+            if documented { offset = lesson.rule.index }
+            for seed in [-1,0,1] {
+                for update in updates {
+                    for reduce in reductions {
+                        let hypothesis = {"seed":seed,"update":update,"reduce":reduce}
+                        let admissible = true
+                        if documented { admissible = seed == lesson.rule.seed and update == lesson.rule.update and reduce == "decrement" }
+                        if admissible and study_fits(hypothesis,lesson.examples,lesson.signed) {
+                            fits = fits + [hypothesis]
+                            if len(fits) > 1 {
+                                empty.reason = "AMBIGUOUS_STUDY_HYPOTHESIS"
+                                return empty
+                            }
+                        }
+                    }
+                }
+            }
+            if len(fits) == 0 {
+                empty.reason = "NO_STUDY_HYPOTHESIS"
+                return empty
+            }
+            // The one admitted edit replaces a uniquely identified, explicit
+            // placeholder, not arbitrary pre-existing function code.
+            let header = "def " + lesson.name + "(a, b):" + lf
+            let old = header + "    raise NotImplementedError" + lf + lf
+            let replacement = header + study_body(item(fits,0),lesson.signed,offset,lf) + lf
+            let replaced = replace_unique(lf + material.text,lf + old,lf + replacement)
+            if replaced.count != 1 {
+                empty.reason = "STUDY_TARGET_NOT_UNIQUE_STUB"
+                return empty
+            }
+            let rewritten = ""
+            let first = true
+            for c in replaced.text {
+                if not first { rewritten = rewritten + c }
+                first = false
+            }
+            let edit = {"path":path,"old":old,"new":replacement}
+            let review = public_review()
+            let reason = "LOCAL_STUDY_SYNTHESIS"
+            if documented {
+                review.observations = lesson.observations
+                reason = "LOCAL_RECURRENCE_SYNTHESIS"
+                if has(lesson,"reused") {
+                    reason = "LOCAL_RECURRENCE_RECALL"
+                    review.basis_keys = [recurrence_key(lesson.rule)]
+                } else { review.rule = lesson.rule }
+            }
+            return {"action":"RETAIN_LOCAL","reason":reason,"review":review,"proposal":{"alternatives":[{"edits":[edit]}]}, "candidate":{"diff_text":local_diff(path,material.text,rewritten,lf),"touched_files":[path]}}
+        }
+    }
+    return empty
+}
+// Only combine independently applicable edits for distinct required paths.
+// A whole-patch verdict cannot be attributed to an individual procedure.
+fn compose_local(expected_paths, fragments, empty) {
+    if len(expected_paths) < 2 { return empty }
+    let edits = []
+    let patch = ""
+    let basis_keys = []
+    for path in sorted(expected_paths) {
+        let found = false
+        let chosen = {}
+        for fragment in fragments {
+            if fragment.edit.path == path {
+                if found {
+                    if fragment.edit != chosen.edit {
+                        empty.reason = "AMBIGUOUS_COMPOSED_EDIT"
+                        return empty
+                    }
+                }
+                if not has(basis_keys,fragment.fact_key) { basis_keys = basis_keys + [fragment.fact_key] }
+                if not found {
+                    chosen = fragment
+                    found = true
+                }
+            }
+        }
+        if not found { return empty }
+        edits = edits + [chosen.edit]
+        patch = patch + chosen.diff
+    }
+    let paths = sorted(expected_paths)
+    let review = public_review()
+    review.basis_keys = sorted(basis_keys)
+    return {"action":"RETAIN_LOCAL","reason":"LOCAL_COMPOSED_PROCEDURES","review":review,"proposal":{"alternatives":[{"edits":edits}]}, "candidate":{"diff_text":patch,"touched_files":paths}}
+}
 fn plan_local(input, memo) {
     let empty = {"action":"ABSTAIN","reason":"NO_SUPPORTED_PROCEDURE","review":public_review(),"proposal":{},"candidate":{"diff_text":"","touched_files":[]}}
     let materials = source_materials(input)
@@ -706,12 +1320,17 @@ fn plan_local(input, memo) {
                 empty.reason = "UNSUPPORTED_EFFECT"
                 return empty
             }
-            expected_paths = expected_paths + [effect.subject_path]
+            if not has(expected_paths,effect.subject_path) {
+                expected_paths = expected_paths + [effect.subject_path]
+            }
         }
     }
     let task_terms = terms(input.task.statement)
     let choices = []
     let plans = []
+    let fragments = []
+    let explore = false
+    if input.explore_every > 0 { explore = memo.round % input.explore_every == 0 }
     for procedure in input.procedures {
         if overlap(procedure.task_terms,task_terms) == len(procedure.task_terms) {
             let recalled = recall(memo,{"key":procedure.memory_key,"text":"","as_of":0,"limit":1})
@@ -727,16 +1346,21 @@ fn plan_local(input, memo) {
                 let paths = []
                 let ambiguous = false
                 for material in materials {
-                    if ends_with(material.path,procedure.path_suffix) {
+                    if has(expected_paths,material.path) and ends_with(material.path,procedure.path_suffix) {
                         let replaced = replace_unique(material.text,procedure.old,fact.value)
                         if replaced.count > 1 { ambiguous = true }
                         if replaced.count == 1 and replaced.text != material.text {
                             assert len(replaced.text) <= 32768 and ends_with(replaced.text,input.text_format.line_feed) and not has(replaced.text,input.text_format.carriage_return), "replacement text contract"
-                            edits = edits + [{"path":material.path,"old":procedure.old,"new":fact.value}]
-                            let before = diff_body(material.text,"-",input.text_format.line_feed)
-                            let after = diff_body(replaced.text,"+",input.text_format.line_feed)
-                            patch = patch + "diff --git a/" + material.path + " b/" + material.path + input.text_format.line_feed + "--- a/" + material.path + input.text_format.line_feed + "+++ b/" + material.path + input.text_format.line_feed + "@@ -1," + str(before.lines) + " +1," + str(after.lines) + " @@" + input.text_format.line_feed + before.text + after.text
+                            let edit = {"path":material.path,"old":procedure.old,"new":fact.value}
+                            edits = edits + [edit]
+                            let diff = local_diff(material.path,material.text,replaced.text,input.text_format.line_feed)
+                            patch = patch + diff
                             paths = paths + [material.path]
+                            let single = {"alternatives":[{"edits":[edit]}]}
+                            let basis = weighted_choice(memo,procedure,fact,features(single,input.task.statement))
+                            if explore or (basis.support > 0 and basis.score > 0) {
+                                fragments = fragments + [{"edit":edit,"diff":diff,"fact_key":fact.key}]
+                            }
                         }
                     }
                 }
@@ -761,6 +1385,10 @@ fn plan_local(input, memo) {
         if plan.review.procedure == selected.procedure {
             return {"action":"RETAIN_LOCAL","reason":"LOCAL_PROCEDURE","review":selected,"proposal":plan.proposal,"candidate":plan.candidate}
         }
+    }
+    if len(plans) == 0 {
+        if len(expected_paths) == 1 { return plan_study(input,materials,expected_paths,task_terms,empty,memo) }
+        return compose_local(expected_paths,fragments,empty)
     }
     return empty
 }

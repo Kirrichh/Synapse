@@ -1,0 +1,398 @@
+{
+  "schema": "syn-agent.mutation-catalog/v1",
+  "cases": [
+    {
+      "id": "namespace",
+      "path": "agent.syn",
+      "before": "assert memo.namespace == namespace, \"foreign agent memory namespace\"",
+      "after": "memo.namespace = namespace",
+      "case": "acceptance/syn_agent/test_boundaries.py::test_invalid_agent_state_is_refused_before_model_use[namespace]",
+      "failure": [
+        "invalid agent state was admitted"
+      ]
+    },
+    {
+      "id": "weight-integrity",
+      "path": "agent.syn",
+      "before": "assert memo.weights == train(memo.samples), \"weights do not match retained evidence\"",
+      "after": "assert true, \"mutated weight integrity\"",
+      "case": "acceptance/syn_agent/test_boundaries.py::test_invalid_agent_state_is_refused_before_model_use[weight]",
+      "failure": [
+        "invalid agent state was admitted"
+      ]
+    },
+    {
+      "id": "operation-contract",
+      "path": "agent.syn",
+      "before": "assert (mode == \"BROKER\" and procedure.operation == \"require_replacement\") or (mode == \"LOCAL\" and procedure.operation == \"replace_unique\"), \"unknown procedure operation\"",
+      "after": "assert true, \"mutated operation contract\"",
+      "case": "acceptance/syn_agent/test_boundaries.py::test_invalid_agent_state_is_refused_before_model_use[operation]",
+      "failure": [
+        "invalid agent state was admitted"
+      ]
+    },
+    {
+      "id": "procedure-uniqueness",
+      "path": "agent.syn",
+      "before": "assert not has(identities,procedure.id), \"duplicate procedure\"",
+      "after": "assert true, \"mutated procedure identity\"",
+      "case": "acceptance/syn_agent/test_boundaries.py::test_invalid_agent_state_is_refused_before_model_use[duplicates]",
+      "failure": [
+        "invalid agent state was admitted"
+      ]
+    },
+    {
+      "id": "exploration-bound",
+      "path": "agent.syn",
+      "before": "assert type(input.explore_every) == \"int\" and input.explore_every >= 0 and input.explore_every <= 1000000, \"exploration period\"",
+      "after": "assert true, \"mutated exploration bound\"",
+      "case": "acceptance/syn_agent/test_boundaries.py::test_invalid_agent_state_is_refused_before_model_use[budget]",
+      "failure": [
+        "invalid agent state was admitted"
+      ]
+    },
+    {
+      "id": "retry-budget",
+      "path": "agent.syn",
+      "before": "if action == \"CALL_MODEL\" and event.step >= input.max_calls { action = \"ABSTAIN\" }",
+      "after": "if action == \"CALL_MODEL\" and event.step >= 3 { action = \"ABSTAIN\" }",
+      "case": "acceptance/syn_agent/test_boundaries.py::test_retry_limit_is_enforced_by_syn",
+      "failure": [
+        "model call budget was not respected"
+      ]
+    },
+    {
+      "id": "historical-recall",
+      "path": "agent.syn",
+      "before": "if as_of == 0 { as_of = memo.clock }",
+      "after": "as_of = memo.clock",
+      "case": "acceptance/syn_agent/test_boundaries.py::test_memory_corrections_history_and_forgetting_remain_supported",
+      "failure": [
+        "historical memory contract changed"
+      ]
+    },
+    {
+      "id": "correction-lineage",
+      "path": "agent.syn",
+      "before": "if later.tick <= as_of and later.replaces == fact.id { replaced = true }",
+      "after": "if false { replaced = true }",
+      "case": "acceptance/syn_agent/test_boundaries.py::test_memory_corrections_history_and_forgetting_remain_supported",
+      "failure": [
+        "historical memory contract changed"
+      ]
+    },
+    {
+      "id": "local-overlap",
+      "path": "agent.syn",
+      "before": "if replaced.count > 1 { ambiguous = true }",
+      "after": "if replaced.count > 1 { ambiguous = false }",
+      "case": "acceptance/syn_agent/test_local_planning.py::test_ambiguous_literal_is_not_applied[overlap]",
+      "failure": [
+        "overlapping matches were not counted"
+      ]
+    },
+    {
+      "id": "local-replacement",
+      "path": "agent.syn",
+      "before": "if position == location { result = result + replacement }",
+      "after": "if position == location { result = result + old }",
+      "case": "acceptance/syn_agent/test_local_planning.py::test_local_multiline_edit_is_verified_without_a_model[training]",
+      "failure": [
+        "constructed multiline patch did not satisfy the oracle"
+      ]
+    },
+    {
+      "id": "local-diff",
+      "path": "agent.syn",
+      "before": "let before = diff_body(original,\"-\",lf)",
+      "after": "let before = diff_body(original,\"+\",lf)",
+      "case": "acceptance/syn_agent/test_local_planning.py::test_local_multiline_edit_is_verified_without_a_model[unicode]",
+      "failure": [
+        "constructed multiline patch did not satisfy the oracle"
+      ]
+    },
+    {
+      "id": "local-effect-coverage",
+      "path": "agent.syn",
+      "before": "if len(edits) > 0 and complete {",
+      "after": "if len(edits) > 0 {",
+      "case": "acceptance/syn_agent/test_local_effects.py::test_local_procedure_refuses_an_incomplete_effect_set",
+      "failure": [
+        "a local plan omitted a required path modification"
+      ]
+    },
+    {
+      "id": "fact-basis",
+      "path": "agent.syn",
+      "before": "if row.contract == procedure.signature and row.fact_id == fact.id {",
+      "after": "if row.contract == procedure.signature {",
+      "case": "acceptance/syn_agent/test_state_lifecycle.py::test_changed_basis_cannot_reuse_old_learning[fact]",
+      "failure": [
+        "old learning authorized a changed basis"
+      ]
+    },
+    {
+      "id": "procedure-basis",
+      "path": "stdio_agent.py",
+      "before": "\"mode\": mode, \"procedure\": procedure, \"policy_sha256\": policy_sha256",
+      "after": "\"mode\": mode, \"policy_sha256\": policy_sha256",
+      "case": "acceptance/syn_agent/test_state_lifecycle.py::test_changed_basis_cannot_reuse_old_learning[procedure]",
+      "failure": [
+        "old learning authorized a changed basis"
+      ]
+    },
+    {
+      "id": "task-applicability",
+      "path": "agent.syn",
+      "before": "if overlap(procedure.task_terms,task_terms) == len(procedure.task_terms) and ends_with(edit.path,procedure.path_suffix) and edit.old == procedure.old {",
+      "after": "if ends_with(edit.path,procedure.path_suffix) and edit.old == procedure.old {",
+      "case": "acceptance/syn_agent/test_transfer.py::test_task_and_source_preconditions_bound_transfer",
+      "failure": [
+        "unrelated proposal lost normal system verification",
+        "experience escaped its applicability conditions",
+        "unrelated proposal was delayed"
+      ]
+    },
+    {
+      "id": "negative-evidence",
+      "path": "agent.syn",
+      "before": "if feedback.infra == false and feedback.oracle == false and feedback.c1 == \"GOLD_ORACLE_UNRESOLVED\" { label = -1 }",
+      "after": "if false { label = -1 }",
+      "case": "acceptance/syn_agent/test_learning.py::test_independent_failure_and_success_select_different_procedures",
+      "failure": [
+        "exploration did not find the other procedure",
+        "oracle failure was not learned"
+      ]
+    },
+    {
+      "id": "positive-evidence",
+      "path": "agent.syn",
+      "before": "if feedback.terminal == \"FULL\" and feedback.c1 == \"GOLD_APPLIED_WITH_EVIDENCE\" and feedback.oracle == true and feedback.infra == false { label = 1 }",
+      "after": "if false { label = 1 }",
+      "case": "acceptance/syn_agent/test_transfer.py::test_learned_procedure_transfers_to_another_module[LOCAL]",
+      "failure": [
+        "learned procedure failed on held-out task"
+      ]
+    },
+    {
+      "id": "exploration-choice",
+      "path": "agent.syn",
+      "before": "candidate.support < chosen.support",
+      "after": "candidate.support > chosen.support",
+      "case": "acceptance/syn_agent/test_learning.py::test_independent_failure_and_success_select_different_procedures",
+      "failure": [
+        "exploration did not find the other procedure"
+      ]
+    },
+    {
+      "id": "learned-ranking",
+      "path": "agent.syn",
+      "before": "if candidate.support > 0 and candidate.score > 0 {",
+      "after": "if candidate.support > 0 and candidate.score < 0 {",
+      "case": "acceptance/syn_agent/test_transfer.py::test_learned_procedure_transfers_to_another_module[LOCAL]",
+      "failure": [
+        "learned procedure failed on held-out task"
+      ]
+    },
+    {
+      "id": "submitted-binding",
+      "path": "agent.syn",
+      "before": "if has(feedback,\"decision\") { selected = episode.id == feedback.decision }",
+      "after": "if has(feedback,\"decision\") { selected = true }",
+      "case": "acceptance/syn_agent/test_learning.py::test_feedback_is_idempotent_and_bound_to_submitted_decision",
+      "failure": [
+        "unsubmitted decision received training credit"
+      ]
+    },
+    {
+      "id": "exact-negative",
+      "path": "agent.syn",
+      "before": "if estimate < 0 {",
+      "after": "if false {",
+      "case": "acceptance/syn_agent/test_negative_reuse.py::test_exact_failed_action_is_vetoed[LOCAL]",
+      "failure": [
+        "an independently failed exact action was repeated"
+      ]
+    },
+    {
+      "id": "local-reminder",
+      "path": "agent.syn",
+      "before": "if recalled.status == \"CONFLICT\" or recalled.status == \"REMINDER\" {\n                empty.reason = \"MEMORY_CONFLICT\"",
+      "after": "if recalled.status == \"CONFLICT\" {\n                empty.reason = \"MEMORY_CONFLICT\"",
+      "case": "acceptance/syn_agent/test_state_lifecycle.py::test_compaction_preserves_weights_and_forget_removes_influence[LOCAL]",
+      "failure": [
+        "reminder did not affect decision"
+      ]
+    },
+    {
+      "id": "compaction-lesson",
+      "path": "agent.syn",
+      "before": "memo = retain_effect(memo,key,success,failure,unverified)\n    memo.facts = retained",
+      "after": "memo = retain_effect(memo,key,success,failure,unverified)\n    memo.samples = []\n    memo.weights = train(memo.samples)\n    memo.policy_weights = policy_weights(memo.samples)\n    memo.facts = retained",
+      "case": "acceptance/syn_agent/test_state_lifecycle.py::test_compaction_preserves_weights_and_forget_removes_influence[LOCAL]",
+      "failure": [
+        "compaction changed learned weights"
+      ]
+    },
+    {
+      "id": "provider-boundary",
+      "path": "stdio_agent.py",
+      "before": "{\"model\": broker.model, \"messages\": messages})",
+      "after": "{\"model\": broker.model, \"messages\": messages + [{\"role\": \"user\", \"content\": wire(memory).decode()}]})",
+      "case": "acceptance/syn_agent/test_boundaries.py::test_private_memory_stays_local_during_model_retry",
+      "failure": [
+        "private-memory retry fixture did not complete"
+      ]
+    },
+    {
+      "id": "handoff-learning",
+      "path": "carry.py",
+      "before": "\"memory\": agent[\"memory\"], \"feedback\": feedback, \"commands\": []",
+      "after": "\"memory\": agent[\"memory\"], \"feedback\": [], \"commands\": []",
+      "case": "acceptance/syn_agent/test_transfer.py::test_learned_procedure_transfers_to_another_module[LOCAL]",
+      "failure": [
+        "learned procedure failed on held-out task"
+      ]
+    },
+    {
+      "id": "admission-identity",
+      "path": "configure.py",
+      "before": "model_name=provider_model if mode == \"BROKER\" else \"syn-local-v1\"",
+      "after": "model_name=provider_model if mode == \"BROKER\" else None",
+      "case": "acceptance/syn_agent/test_local_planning.py::test_local_multiline_edit_is_verified_without_a_model[training]",
+      "failure": [
+        "NO_ELIGIBLE_AGENT"
+      ]
+    },
+    {
+      "id": "compact-episode-dependency",
+      "path": "agent.syn",
+      "before": "if depends_on(episode,key) {",
+      "after": "if episode.task == key {",
+      "case": "acceptance/syn_agent/test_state_lifecycle.py::test_compaction_preserves_weights_and_forget_removes_influence[LOCAL]",
+      "failure": [
+        "compacted decision details remained active"
+      ]
+    },
+    {
+      "id": "forget-learning-dependency",
+      "path": "agent.syn",
+      "before": "for sample in memo.samples { if not depends_on(sample,key) { samples = samples + [sample] } }",
+      "after": "for sample in memo.samples { if sample.task != key { samples = samples + [sample] } }",
+      "case": "acceptance/syn_agent/test_state_lifecycle.py::test_compaction_preserves_weights_and_forget_removes_influence[LOCAL]",
+      "failure": [
+        "forget retained learned influence"
+      ]
+    },
+    {
+      "id": "legacy-migration",
+      "path": "agent.syn",
+      "before": "if memo.schema == \"syn-agent.memory/v1\" {",
+      "after": "if false {",
+      "case": "acceptance/syn_agent/test_boundaries.py::test_legacy_empty_state_migrates_inside_syn",
+      "failure": [
+        "legacy state migration broke normal execution"
+      ]
+    },
+    {
+      "id": "exploration-period",
+      "path": "agent.syn",
+      "before": "if explore_every > 0 { explore = memo.round % explore_every == 0 }",
+      "after": "if explore_every > 0 { explore = true }",
+      "case": "acceptance/syn_agent/test_ranking.py::test_periodic_exploration_then_exploitation",
+      "failure": [
+        "untrained procedure escaped the exploration schedule"
+      ]
+    },
+    {
+      "id": "normalized-ranking",
+      "path": "agent.syn",
+      "before": "candidate.score * chosen.support > chosen.score * candidate.support or (candidate.score * chosen.support == chosen.score * candidate.support and candidate.procedure < chosen.procedure)",
+      "after": "candidate.score > chosen.score or (candidate.score == chosen.score and candidate.procedure < chosen.procedure)",
+      "case": "acceptance/syn_agent/test_ranking.py::test_normalized_value_does_not_prefer_frequency_alone",
+      "failure": [
+        "observation frequency replaced normalized value and stable tie breaking"
+      ]
+    },
+    {
+      "id": "lexical-normalization",
+      "path": "agent.syn",
+      "before": "for character in lower_text(text) + \" \" {",
+      "after": "for character in text + \" \" {",
+      "case": "acceptance/syn_agent/test_memory_details.py::test_lexical_retrieval_conflict_and_idempotent_compaction",
+      "failure": [
+        "case-normalized Russian retrieval failed"
+      ]
+    },
+    {
+      "id": "fact-idempotence",
+      "path": "agent.syn",
+      "before": "if already { return memo }",
+      "after": "if false { return memo }",
+      "case": "acceptance/syn_agent/test_memory_details.py::test_lexical_retrieval_conflict_and_idempotent_compaction",
+      "failure": [
+        "idempotent fact storage changed logical time"
+      ]
+    },
+    {
+      "id": "episode-effect",
+      "path": "agent.syn",
+      "before": "memo = retain_effect(memo,episode.task,episode.outcome == \"VERIFIED_SUCCESS\",episode.outcome == \"VERIFIED_FAILURE\",episode.outcome == \"PROPOSED\")",
+      "after": "memo = memo",
+      "case": "acceptance/syn_agent/test_memory_details.py::test_bounded_working_history_leaves_only_an_effect_trace",
+      "failure": [
+        "eviction lost its effect trace"
+      ]
+    },
+    {
+      "id": "fact-identity",
+      "path": "agent.syn",
+      "before": "assert fact.key == command.key and fact.value == command.value and fact.source == command.source and fact.replaces == command.replaces, \"identity reused with different fact\"",
+      "after": "assert true, \"mutated fact identity\"",
+      "case": "acceptance/syn_agent/test_memory_details.py::test_immutable_fact_identity_and_forget_tombstone[identity]",
+      "failure": [
+        "immutable fact or forgotten key was revived"
+      ]
+    },
+    {
+      "id": "forget-revival",
+      "path": "agent.syn",
+      "before": "assert not has(memo.forgotten,command.key), \"forgotten key needs a new namespace\"",
+      "after": "memo.forgotten = []",
+      "case": "acceptance/syn_agent/test_memory_details.py::test_immutable_fact_identity_and_forget_tombstone[revival]",
+      "failure": [
+        "immutable fact or forgotten key was revived"
+      ]
+    },
+    {
+      "id": "recurrence-promotion",
+      "path": "agent.syn",
+      "before": "observation.rule = episode.rule",
+      "after": "observation.label = label",
+      "case": "acceptance/syn_agent/test_recurrence_transfer.py::test_recurrence_learn_then_transfer",
+      "failure": [
+        "learned recurrence did not transfer"
+      ]
+    },
+    {
+      "id": "recurrence-recall",
+      "path": "agent.syn",
+      "before": "return recall_rule(memo,task)",
+      "after": "return absent",
+      "case": "acceptance/syn_agent/test_recurrence_transfer.py::test_recurrence_learn_then_transfer",
+      "failure": [
+        "learned recurrence did not transfer"
+      ]
+    },
+    {
+      "id": "missing-oracle",
+      "path": "agent.syn",
+      "before": "if feedback.oracle == null {",
+      "after": "if false {",
+      "case": "acceptance/syn_agent/test_learning.py::test_check_failure_without_oracle_is_not_a_training_label",
+      "failure": [
+        "missing verdict broke the next decision"
+      ]
+    }
+  ]
+}

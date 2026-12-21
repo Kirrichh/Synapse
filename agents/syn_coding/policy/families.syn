@@ -1,0 +1,52 @@
+// First test the inherited pair, then free one coefficient. Count only
+// the selected local family so coverage has a reproducible denominator.
+fn local_family(space,columns,labels,parents,flexible) {
+    for slot in [-1,0,1] {
+        if flexible or slot == -1 {
+            for parent in parents {
+                let pair = parent.list_stage.terms
+                let pos = []
+                for i in range(len(space)) {
+                    if space[i] == pair[0][1] or space[i] == pair[1][1] { pos = pos + [i] }
+                }
+                let count = 0
+                let first = []
+                let choices = [0]
+                if slot >= 0 { choices = [-2,-1,1,2] }
+                for k in choices {
+                    let a = pair[0]
+                    let b = pair[1]
+                    if slot == 0 { a = [k,a[1]] }
+                    if slot == 1 { b = [k,b[1]] }
+                    let rem = vsub(vsub(labels,scale(columns[pos[0]],a[0])),scale(columns[pos[1]],b[0]))
+                    for j in range(len(space)) {
+                        if not has(pos,j) {
+                            for gain in [-2,-1,1,2] {
+                                if scale(columns[j],gain) == rem {
+                                    count = count + 1
+                                    if len(first) == 0 {
+                                        let t = [gain,space[j]]
+                                        first = [a,b,t]
+                                        if j < pos[1] { first = [a,t,b] }
+                                        if j < pos[0] { first = [t,a,b] }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                if count > 0 { return {"count":count,"first":first,"slot":slot} }
+            }
+        }
+    }
+    return {"count":0,"first":[],"slot":-1}
+}
+fn signals() {
+    let result = []
+    for prefix in [[],[0],[0,0]] {
+        for suffix in [[1],[-1],[2],[1,1],[1,-1],[1,0,1],[1,0,-1],[1,-1,1],[1,2,-1],[-2,1,1]] {
+            result = result + [prefix+suffix]
+        }
+    }
+    return result
+}

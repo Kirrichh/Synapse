@@ -1,0 +1,104 @@
+// Pairs sharing a descriptor template provide evidence for varying its
+// inputs. Retain the source identities, never a copy of the source text.
+fn template(a,b) {
+    if len(a) != 2 or len(b) != 2 or a == b { return false }
+    for i in [0,1] {
+        let x = a[i][1]
+        let y = b[i][1]
+        if x[2] != y[2] or x[3] != y[3] or (x[1] == -1) != (y[1] == -1) { return false }
+    }
+    return true
+}
+fn two_terms(terms) {
+    return [[terms[0],terms[1]],[terms[0],terms[2]],[terms[1],terms[2]]]
+}
+fn family_version(terms,a,b) {
+    let schema = "list.composition/v3"
+    for pair in two_terms(terms) {
+        for parent in [a,b] {
+            if pair == parent { return "list.composition/v1" }
+            if pair[0][1] == parent[0][1] and pair[1][1] == parent[1][1] and (pair[0] == parent[0] or pair[1] == parent[1]) {
+                schema = "list.composition/v2"
+            }
+        }
+    }
+    return schema
+}
+fn check_composition(row) {
+    if not has(row,"composition") { return true }
+    assert row.procedure == "public" and has(row,"basis_keys") and len(row.basis_keys) == 2 and not has(row,"list_stage") and not has(row,"rule") and not has(row,"recipe") and not has(row,"pattern"), "composition ownership"
+    let c = row.composition
+    assert type(c) == "dict" and len(c) == 3 and type(c.parents) == "list" and len(c.parents) == 2, "composition references"
+    assert type(c.terms) == "list" and len(c.terms) == 3, "composition shape"
+    for pair in two_terms(c.terms) { validate_feature_stage({"schema":"list.feature/v1","terms":pair}) }
+    return true
+}
+fn is_feature(s) {
+    if not has(s,"list_stage") { return false }
+    return s.list_stage.schema == "list.feature/v1"
+}
+fn composition_origin(row,memo) {
+    let c = row.composition
+    let parents = []
+    for i in [0,1] {
+        for s in memo.samples {
+            if s.source == c.parents[i] and s.task == row.basis_keys[i] and s.label == 1 and is_feature(s) and independent_lesson(s,row) {
+                parents = parents + [s]
+            }
+        }
+    }
+    assert len(parents) == 2 and independent_lesson(parents[0],parents[1]), "unbound composition"
+    let a = parents[0].list_stage.terms
+    let b = parents[1].list_stage.terms
+    assert template(a,b) and c.schema == family_version(c.terms,a,b), "invalid composition family"
+    return parents
+}
+fn quarantined(memo,terms) {
+    for s in memo.samples {
+        if s.label < 0 {
+            if is_feature(s) { if s.list_stage.terms == terms { return true } }
+            if has(s,"composition") { if s.composition.terms == terms { return true } }
+        }
+    }
+    return false
+}
+fn verified_compositions(memo,target,rows) {
+    let matches = []
+    for s in memo.samples {
+        if has(s,"composition") and s.task != target and live_lesson(s,memo) {
+            let c = s.composition
+            let usable = not has(s.basis_keys,target) and not quarantined(memo,c.terms)
+            for parent in composition_origin(s,memo) {
+                if not live_lesson(parent,memo) or quarantined(memo,parent.list_stage.terms) { usable = false }
+            }
+            if usable and feature_consistent(c.terms,rows,true) {
+                let fresh = true
+                if len(matches) > 0 { fresh = matches[0].terms != c.terms }
+                if fresh {
+                    matches = matches + [{"terms":c.terms,"source":s.source,"task":s.task,"keys":s.basis_keys,"parents":c.parents}]
+                    if len(matches) == 2 { return matches }
+                }
+            }
+        }
+    }
+    return matches
+}
+fn teachers(memo,target) {
+    let rows = []
+    for s in memo.samples {
+        if is_feature(s) and s.task != target and live_lesson(s,memo) {
+            if not quarantined(memo,s.list_stage.terms) { rows = rows + [s] }
+        }
+    }
+    return rows
+}
+fn anchors(rows) {
+    for i in range(len(rows)) {
+        for j in range(i+1,len(rows)) {
+            if independent_lesson(rows[i],rows[j]) and template(rows[i].list_stage.terms,rows[j].list_stage.terms) {
+                return [rows[i],rows[j]]
+            }
+        }
+    }
+    return []
+}

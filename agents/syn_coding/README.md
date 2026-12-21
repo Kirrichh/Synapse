@@ -2,7 +2,7 @@
 
 An external, weight-bearing coding agent for the existing Synapse STDIO port.
 Its memory, procedure selection, patch planning, review, abstention and learning
-are implemented in `agent.syn`. Python handles byte envelopes, hashing, the
+are implemented in the Syn modules under `policy/`. Python handles byte envelopes, hashing, the
 admitted child process, the existing model broker and operator configuration.
 No Synapse runtime, memory owner, language implementation or verification rule
 is replaced or modified by this package.
@@ -10,6 +10,18 @@ is replaced or modified by this package.
 This is a bounded coding agent with two admitted execution modes. It is not a
 pretrained neural language model or a general solver for arbitrary domains.
 The default configuration contains no learned weights or task procedures.
+
+## Building the policy
+
+Edit the Syn modules under `policy/`. From the repository root, run
+`python scripts/build_syn_policy.py` and commit the regenerated `agent.syn`
+alongside the modules. Run `python scripts/build_syn_policy.py --check`
+to check for drift. The build tool only concatenates the ordered sources.
+Gold continues to hash and admit the complete single-file program.
+There is no dynamic module loading or new runtime file access.
+
+The [list synthesis contract](../../docs/SYN_AGENT_LIST_SYNTHESIS.md)
+describes the optional investigation modes and provenance checks.
 
 ## Execution and ownership
 
@@ -208,6 +220,11 @@ short identifiers should use exact keys. This is not semantic embedding search.
 compact training samples and both sets of weights unchanged. It leaves a fixed
 effect trace with success/failure/unverified flags and a metaphorical reminder.
 The trace carries no factual answer, proposal body or execution authority.
+Retained training samples reserve their fact IDs across compaction.
+A PUT for an absent fact with such an ID fails across keys. Use a fresh
+identity for fresh evidence. An identical PUT on a live fact stays
+idempotent. FORGET erases dependent training and recalculates weights.
+
 Applicable compacted memory causes abstention and a request for fresh evidence;
 it is never reconstructed from the reminder. Automatic eviction of the oldest
 working episode also leaves an effect trace.

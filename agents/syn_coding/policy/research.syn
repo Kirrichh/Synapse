@@ -1,0 +1,70 @@
+fn investigate(lesson,memo,target) {
+    let labels = []
+    let design = []
+    let held = []
+    let rows = []
+    let space = feature_space()
+    let room = 18
+    for row in lesson.rows {
+        if row[0] == feature_check() and row[1] == 1 { held = [row] } else {
+            if row[0] != stress_check() or row[1] != -2 {
+                rows = rows + [row]
+                labels = labels + [row[2]-row[1]]
+                design = design + [feature_row(space,row[0])]
+                room = room-1
+            }
+        }
+    }
+    let columns = transpose(design)
+    let depth = 2
+    let history = teachers(memo,target)
+    let parents = []
+    let local = {"count":0,"first":[],"slot":-1}
+    let expand = lesson.strategy == "expanding"
+    if has(["composed","adaptive","expanding"],lesson.strategy) {
+        depth = 3
+        parents = anchors(history)
+        if len(parents) == 0 { return lag_failure("NO_SHARED_ABSTRACTION") }
+        local = local_family(space,columns,labels,parents,lesson.strategy != "composed")
+        if local.count == 0 and not expand { return lag_failure("NO_COMPOSITION_FIT") }
+    }
+    let pool = inventory(space,columns,labels,depth)
+    if pool.size == 0 { return lag_failure("NO_GLOBAL_FIT") }
+    if depth == 2 { local.count = pool.size }
+    let coverage = {"survivors":pool.size,"local":local.count,"outside":pool.size-local.count,"horizon":0}
+    let choices = witnesses(pool)
+    let terms = choices[0]
+    if pool.size > 1 {
+        let rival = choices[1]
+        if len(local.first) > 0 {
+            terms = local.first
+            if terms == rival { rival = choices[0] }
+        }
+        return design_question(lesson,pool,terms,rival,history,coverage,room)
+    }
+    if depth == 3 and len(terms) != 3 { return lag_failure("SIMPLER_FEATURE") }
+    if quarantined(memo,terms) { return lag_failure("FEATURE_QUARANTINED") }
+    assert feature_consistent(terms,rows,false), "inventory disagreement"
+    if len(held) == 0 {
+        return feature_question(lesson.rows,{"kind":"feature_experiment","phase":"validate","a":feature_check(),"b":1,"coverage":coverage})
+    }
+    if not feature_consistent(terms,held,false) { return lag_failure("FEATURE_COUNTEREXAMPLE") }
+    let stress = validate_stress(lesson,terms)
+    if stress.reason != "" { return stress }
+    let obs = {"kind":"feature_synthesis","terms":terms,"coverage":coverage}
+    let result = {"reason":"LOCAL_FEATURE_SYNTHESIS","observations":[obs],"features":terms}
+    if depth == 2 {
+        result.list_stage = {"schema":"list.feature/v1","terms":terms}
+        return result
+    }
+    let version = family_version(terms,parents[0].list_stage.terms,parents[1].list_stage.terms)
+    result.reason = "LOCAL_FEATURE_COMPOSITION"
+    if version == "list.composition/v3" {
+        assert expand and local.count == 0, "unauthorized expansion"
+        result.reason = "LOCAL_EXPANDED_COMPOSITION"
+    }
+    result.keys = [parents[0].task,parents[1].task]
+    obs.evidence_refs = [parents[0].source,parents[1].source]
+    result.composition = {"schema":version,"terms":terms,"parents":obs.evidence_refs}
+    return result
+}

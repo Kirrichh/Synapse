@@ -1,0 +1,54 @@
+fn feature_search(lesson,memo,target) {
+    if lesson.strategy != "" { return investigate(lesson,memo,target) }
+    let rows = []
+    let held = []
+    for row in lesson.rows {
+        if row[0] == feature_check() and row[1] == 1 { held = [row] } else {
+            if row[0] != stress_check() or row[1] != -2 { rows = rows + [row] }
+        }
+    }
+    let terms = []
+    let source = {}
+    if lesson.scan {
+        let matches = feature_supported(memo,target,rows) + verified_compositions(memo,target,rows)
+        if len(matches) == 0 { return lag_failure("NO_VERIFIED_FEATURE") }
+        if len(matches) > 1 { return feature_separate(lesson.rows,matches[0].terms,matches[1].terms,true) }
+        source = matches[0]
+        terms = source.terms
+    } else {
+        let space = feature_space()
+        let design = []
+        let labels = []
+        for row in rows {
+            design = design + [feature_row(space,row[0])]
+            labels = labels + [row[2]-row[1]]
+        }
+        let fits = feature_fits(space,transpose(design),labels)
+        if len(fits) == 0 { return lag_failure("NO_FEATURE_FIT") }
+        if len(fits) > 1 { return feature_separate(lesson.rows,fits[0],fits[1],false) }
+        terms = fits[0]
+        assert feature_consistent(terms,rows,false), "feature search disagreement"
+    }
+    if len(held) == 0 {
+        return feature_question(lesson.rows,{"kind":"feature_experiment","phase":"validate","a":feature_check(),"b":1})
+    }
+    if not feature_consistent(terms,held,lesson.scan) { return lag_failure("FEATURE_COUNTEREXAMPLE") }
+    let obs = {"kind":"feature_synthesis","terms":terms}
+    if lesson.scan {
+        obs.kind = "feature_transfer"
+        if has(source,"parents") {
+            let check = validate_stress(lesson,terms)
+            if check.reason != "" { return check }
+            obs.evidence_refs = source.parents + [source.source]
+            return {"reason":"LOCAL_COMPOSITION_TRANSFER","observations":[obs],"features":terms,"keys":source.keys + [source.task]}
+        }
+        for row in lesson.rows {
+            if len(row[0]) == 17 and not feature_consistent(terms,[row],true) { return lag_failure("FEATURE_COUNTEREXAMPLE") }
+        }
+        obs.evidence_refs = [source.source]
+        return {"reason":"LOCAL_FEATURE_TRANSFER","observations":[obs],"features":terms,"keys":[source.task]}
+    }
+    let stage = {"schema":"list.feature/v1","terms":terms}
+    validate_feature_stage(stage)
+    return {"reason":"LOCAL_FEATURE_SYNTHESIS","observations":[obs],"features":terms,"list_stage":stage}
+}

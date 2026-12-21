@@ -1,0 +1,221 @@
+// A stage is either a list transformation or a raw state transition.
+// Only atomic verified observations can participate in another program.
+fn list_gates() { return ["all","positive","negative","even","odd","nonzero"] }
+fn list_maps() { return ["raw","negative","square","double","one","increment"] }
+fn check_list_stage(row) {
+    if not has(row,"list_stage") { return true }
+    assert row.procedure == "public" and not has(row,"basis_keys") and not has(row,"pattern") and not has(row,"rule") and not has(row,"recipe"), "list stage ownership"
+    let s = row.list_stage
+    if type(s) == "dict" and has(s,"schema") and s.schema == "list.delta/v1" { return validate_changes(s) }
+    if type(s) == "dict" and has(s,"schema") and s.schema == "list.feature/v1" { return validate_feature_stage(s) }
+    assert type(s) == "dict" and len(s) == 4 and s.schema == "list.stage/v1", "list stage shape"
+    assert has(list_gates(),s.gate) and has(list_maps(),s.transform), "list stage operations"
+    assert type(s.factor) == "int" and has([0,1,-1,2],s.factor), "list stage factor"
+    let plain = s.gate == "all" and s.transform == "raw"
+    assert (s.factor == 0 and not plain) or (s.factor != 0 and plain), "atomic list stage"
+    return true
+}
+fn list_test(g, x) {
+    if g == "all" { return true }
+    if g == "positive" { return x > 0 }
+    if g == "negative" { return x < 0 }
+    if g == "even" { return x % 2 == 0 }
+    if g == "odd" { return x % 2 != 0 }
+    assert g == "nonzero", "list gate"
+    return x != 0
+}
+fn list_value(op, x) {
+    if op == "raw" { return x }
+    if op == "negative" { return -x }
+    if op == "square" { return x*x }
+    if op == "double" { return 2*x }
+    if op == "one" { return 1 }
+    assert op == "increment", "list transform"
+    return x+1
+}
+fn list_program(g, op, k, out) {
+    return {"gate":g,"transform":op,"factor":k,"out":out}
+}
+fn list_run(p, xs, seed) {
+    let acc = seed
+    let values = []
+    for x in xs {
+        if list_test(p.gate,x) {
+            let t = list_value(p.transform,x)
+            acc = p.factor * acc + t
+            if p.out == "list" { values = values + [acc] }
+        }
+    }
+    if p.out == "list" { return values }
+    return acc
+}
+fn list_fits(p, rows) {
+    for row in rows {
+        if list_run(p,row[0],row[1]) != row[2] { return false }
+    }
+    return true
+}
+// One step is affine in the incoming state and at most quadratic in x
+// within each sign/parity cell. Two seeds and three x values per nonzero
+// cell determine it. Zero has its own cell. Skips are identity transitions.
+// For list output a skip emits nothing. Equality then extends by induction.
+fn list_witnesses() {
+    let probes = []
+    for x in [0,1,-1,2,-2,3,-3,4,-4,5,-5,6,-6] {
+        for seed in [0,1] { probes = probes + [[[x],seed]] }
+    }
+    return probes
+}
+fn list_signature(p, probes) {
+    let values = []
+    for row in probes { values = values + [list_run(p,row[0],row[1])] }
+    return values
+}
+fn list_question(fits, probes, size) {
+    let worst = len(fits)
+    let cost = worst*worst
+    let best = {}
+    for i in range(len(probes)) {
+        let outputs = []
+        for fit in fits { outputs = outputs + [fit.signature[i]] }
+        let counts = []
+        let run = 0
+        let last = null
+        for y in sorted(outputs) {
+            if run > 0 and y != last {
+                counts = counts + [run]
+                run = 0
+            }
+            last = y
+            run = run + 1
+        }
+        counts = counts + [run]
+        let peak = counts[argmax(counts)]
+        let score = dot(counts,counts)
+        if peak < worst or (peak == worst and score < cost) {
+            worst = peak
+            cost = score
+            best = {"kind":"list_experiment","a":probes[i][0],"b":probes[i][1],"hypotheses":len(fits),"worst_remaining":peak,"sum_squared":score,"counts":counts,"first":fits[0].program,"first_value":outputs[0]}
+            for j in range(len(outputs)) {
+                if outputs[j] != outputs[0] {
+                    best.second = fits[j].program
+                    best.second_value = outputs[j]
+                }
+            }
+        }
+    }
+    assert worst < len(fits), "list separation failed"
+    if size >= 8 { return {"reason":"EXAMPLE_LIMIT","observations":[best]} }
+    return {"reason":"NEED_EXPERIMENT","observations":[best]}
+}
+fn list_library(memo, target) {
+    let blocked = []
+    for s in memo.samples {
+        if has(s,"list_stage") and s.label < 0 { blocked = blocked + [s.list_stage] }
+    }
+    let maps = []
+    let updates = []
+    for s in memo.samples {
+        if has(s,"list_stage") {
+            if s.list_stage.schema == "list.stage/v1" and s.task != target and live_lesson(s,memo) and not has(blocked,s.list_stage) {
+                if s.list_stage.factor == 0 { maps = maps + [s] } else { updates = updates + [s] }
+            }
+        }
+    }
+    return {"maps":maps,"updates":updates}
+}
+fn list_compose(lib, lesson) {
+    let choices = []
+    let seen = []
+    for x in lib.maps {
+        for y in lib.updates {
+            if independent_lesson(x,y) {
+                let p = list_program(x.list_stage.gate,x.list_stage.transform,y.list_stage.factor,lesson.kind)
+                if not has(seen,p) {
+                    seen = seen + [p]
+                    if list_fits(p,lesson.rows) { choices = choices + [{"program":p,"sources":[x,y]}] }
+                }
+            }
+        }
+    }
+    return {"choices":choices,"tested":len(seen)}
+}
+fn list_search(lesson, memo, target) {
+    let recalled = {"choices":[],"tested":0}
+    if lesson.transfer {
+        recalled = list_compose(list_library(memo,target),lesson)
+        if recalled.tested == 0 { return {"reason":"NO_VERIFIED_LIST_PAIR","observations":[]} }
+        if len(recalled.choices) == 0 { return {"reason":"NO_LIST_COMPOSITION","observations":[]} }
+    }
+    let factors = [1,-1,2]
+    if lesson.kind == "list" { factors = [0,1,-1,2] }
+    let probes = list_witnesses()
+    let fits = []
+    let signatures = []
+    let tested = 0
+    let first = 0
+    for g in list_gates() {
+        for op in list_maps() {
+            for k in factors {
+                let p = list_program(g,op,k,lesson.kind)
+                tested = tested + 1
+                if list_fits(p,lesson.rows) {
+                    if first == 0 { first = tested }
+                    let signature = list_signature(p,probes)
+                    if not has(signatures,signature) {
+                        signatures = signatures + [signature]
+                        fits = fits + [{"program":p,"signature":signature}]
+                    }
+                }
+            }
+        }
+    }
+    if len(fits) == 0 { return {"reason":"NO_LIST_FIT","observations":[]} }
+    if len(fits) > 1 { return list_question(fits,probes,len(lesson.rows)) }
+    let p = fits[0].program
+    let evidence = {"kind":"list_synthesis","program":p,"audited":tested,"first_fit":first,"compositions":recalled.tested,"witnesses":len(probes)}
+    let result = {"reason":"LOCAL_LIST_SYNTHESIS","observations":[evidence],"program":p}
+    let plain = p.gate == "all" and p.transform == "raw"
+    if lesson.transfer {
+        // A shorter unfiltered solution invalidates a claim of transfer.
+        if plain or p.factor == 0 { return {"reason":"REDUCIBLE_LIST_TRANSFER","observations":[]} }
+        let pair = recalled.choices[0].sources
+        result.program = recalled.choices[0].program
+        evidence.program = result.program
+        evidence.kind = "verified_list_composition"
+        evidence.evidence_refs = [pair[0].source,pair[1].source]
+        result.keys = [pair[0].task,pair[1].task]
+        result.reason = "LOCAL_LIST_COMPOSITION"
+    } else {
+        if (p.factor == 0 and not plain) or (p.factor != 0 and plain) {
+            result.list_stage = {"schema":"list.stage/v1","gate":p.gate,"transform":p.transform,"factor":p.factor}
+        }
+    }
+    return result
+}
+// Fixed target-language fragments only. The policy runs entirely in Syn.
+fn list_body(p, lf) {
+    let code = "    if type(a) is not list or type(b) is not int:" + lf + "        raise ValueError" + lf
+    if p.out == "list" { code = code + "    result = []" + lf }
+    if p.factor != 0 { code = code + "    acc = b" + lf }
+    code = code + "    for x in a:" + lf + "        if type(x) is not int:" + lf + "            raise ValueError" + lf
+    let conditions = {"positive":"x > 0","negative":"x < 0","even":"x % 2 == 0","odd":"x % 2 != 0","nonzero":"x != 0"}
+    let expressions = {"raw":"x","negative":"(-x)","square":"(x * x)","double":"(2 * x)","one":"1","increment":"(x + 1)"}
+    let indent = "        "
+    if p.gate != "all" {
+        code = code + indent + "if " + conditions[p.gate] + ":" + lf
+        indent = indent + "    "
+    }
+    let expression = expressions[p.transform]
+    if p.factor != 0 {
+        let base = "acc"
+        if p.factor == -1 { base = "-acc" }
+        if p.factor == 2 { base = "2 * acc" }
+        code = code + indent + "acc = " + base + " + " + expression + lf
+        expression = "acc"
+    }
+    if p.out == "list" {
+        return code + indent + "result.append(" + expression + ")" + lf + "    return result" + lf
+    }
+    return code + "    return acc" + lf
+}

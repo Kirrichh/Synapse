@@ -1,0 +1,26 @@
+fn feature_body(terms,scan,lf) {
+    let code = "    if type(a) is not list or type(b) is not int:" + lf + "        raise ValueError" + lf
+    if scan { code = code + "    result = []" + lf }
+    code = code + "    acc = b" + lf + "    i = 0" + lf
+    code = code + "    for x in a:" + lf + "        if type(x) is not int:" + lf + "            raise ValueError" + lf
+    let names = ["x","a[i - 1]","a[i - 2]","(x - a[i - 1])","(x - a[i - 2])","(a[i - 1] - a[i - 2])"]
+    for t in terms {
+        let f = t[1]
+        let cond = []
+        if feature_start(f) > 0 { cond = ["i >= " + str(feature_start(f))] }
+        if f[3] > 1 { cond = cond + ["i % " + str(f[3]) + " == 0"] }
+        let pad = "        "
+        if len(cond) > 0 {
+            code = code + pad + "if " + join(" and ",cond) + ":" + lf
+            pad = pad + "    "
+        }
+        let expr = names[f[0]]
+        if f[1] >= 0 { expr = "(" + expr + " * " + names[f[1]] + ")" }
+        if f[2] == "abs" { expr = "abs(" + expr + ")" }
+        if f[2] == "neg" { expr = "int(" + expr + " < 0)" }
+        code = code + pad + "acc = acc + (" + str(t[0]) + ") * " + expr + lf
+    }
+    code = code + "        i = i + 1" + lf
+    if scan { return code + "        result.append(acc)" + lf + "    return result" + lf }
+    return code + "    return acc" + lf
+}

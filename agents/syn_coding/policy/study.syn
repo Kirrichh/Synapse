@@ -1,0 +1,154 @@
+// A lesson is scoped source data, not executable instructions or evidence.
+// Supported lessons constrain a small, terminating two-register search.
+fn study_number(token) {
+    if len(token) == 0 or len(token) > 4 { return {"ok":false,"value":0} }
+    let negative = false
+    let at = 0
+    let value = 0
+    for character in token {
+        if at == 0 and character == "-" {
+            negative = true
+        } else {
+            let digit = 0
+            let found = false
+            for symbol in "0123456789" {
+                if character == symbol { found = true }
+                if not found { digit = digit + 1 }
+            }
+            if not found { return {"ok":false,"value":0} }
+            value = value * 10 + digit
+        }
+        at = at + 1
+    }
+    if token == "-" or value > 256 { return {"ok":false,"value":0} }
+    if negative { value = -value }
+    return {"ok":true,"value":value}
+}
+fn study_example(text) {
+    let values = []
+    let token = ""
+    for character in text + " " {
+        if character == " " {
+            if len(token) > 0 {
+                let number = study_number(token)
+                if not number.ok or len(values) >= 3 { return [] }
+                values = values + [number.value]
+                token = ""
+            }
+        } else { token = token + character }
+    }
+    if len(values) != 3 { return [] }
+    return values
+}
+fn study_lesson(text, allowed_symbols, line_feed, statement, path) {
+    let absent = {"reason":"NO_STUDY_LESSON"}
+    let invalid = {"reason":"INVALID_STUDY_LESSON"}
+    let outside = false
+    let active = false
+    let completed = false
+    let name = ""
+    let mode = ""
+    let hints = []
+    let examples = []
+    let inputs = []
+    let line = ""
+    for character in text {
+        if character == line_feed {
+            if not active and starts_with(line,"#") and not starts_with(line,"# syn-study ") { outside = true }
+            if starts_with(line,"# syn-study ") {
+                if active or completed { return invalid }
+                let index = 0
+                for c in line {
+                    if index >= 12 { name = name + c }
+                    index = index + 1
+                }
+                if len(name) < 3 or len(name) > 64 or not has(allowed_symbols,name) { return invalid }
+                for c in name {
+                    if not ((c >= "a" and c <= "z") or (c >= "0" and c <= "9") or c == "_") { return invalid }
+                }
+                if not (item(name,0) >= "a" and item(name,0) <= "z") { return invalid }
+                active = true
+            } else {
+                if active {
+                    if line == "# end-study" {
+                        active = false
+                        completed = true
+                    } else {
+                        if line == "# inputs: signed" or line == "# inputs: nonnegative" {
+                            if mode != "" { return invalid }
+                            mode = line
+                        } else {
+                            if starts_with(line,"# hints: ") and len(line) <= 160 {
+                                if len(hints) > 0 { return invalid }
+                                hints = terms(line)
+                            } else {
+                                if not starts_with(line,"# case: ") or len(line) > 40 or len(examples) >= 8 { return invalid }
+                                let tail = ""
+                                let index = 0
+                                for c in line {
+                                    if index >= 8 { tail = tail + c }
+                                    index = index + 1
+                                }
+                                let data = study_example(tail)
+                                if len(data) != 3 { return invalid }
+                                let pair = [item(data,0),item(data,1)]
+                                if has(inputs,pair) { return invalid }
+                                inputs = inputs + [pair]
+                                examples = examples + [data]
+                            }
+                        }
+                    }
+                }
+            }
+            line = ""
+        } else { line = line + character }
+    }
+    if not active and not completed { return absent }
+    if outside or active or mode == "" or len(examples) < 3 { return invalid }
+    if len(hints) == 0 {
+        let request = "Implement " + name + " in " + path + " from polynomial examples using a, b, 1 and +, -, * at depth <= 2."
+        let composition = "Implement " + name + " in " + path + " from verified polynomial templates with arguments at depth <= 1."
+        let hierarchy = "Implement " + name + " in " + path + " from verified polynomial fragments at depth <= 3."
+        let broad = "Implement " + name + " in " + path + " from polynomial examples using a, b, 1 and +, -, * at depth <= 3."
+        if (statement != request and statement != composition and statement != hierarchy and statement != broad) or mode != "# inputs: nonnegative" { return invalid }
+        if statement == composition or statement == hierarchy or statement == broad {
+            for row in examples { if row[0] < 0 or row[1] < 0 { return invalid } }
+            return {"reason":"STUDY_LESSON","name":name,"hints":[],"examples":examples,"compose":true,"hierarchy":statement == hierarchy,"broad":statement == broad}
+        }
+    }
+    let signed = mode == "# inputs: signed"
+    if not signed {
+        for data in examples {
+            if item(data,0) < 0 or item(data,1) < 0 { return invalid }
+        }
+    }
+    return {"reason":"STUDY_LESSON","name":name,"signed":signed,"hints":hints,"examples":examples}
+}
+fn study_fits(candidate, examples, signed) {
+    for data in examples {
+        let a = item(data,0)
+        let y = item(data,1)
+        if signed {
+            a = abs(a)
+            y = abs(y)
+        }
+        let x = candidate.seed
+        if x == -1 { x = a }
+        // Every admitted update strictly decreases positive y. On the bounded
+        // samples the loop cannot run more than 256 rounds.
+        while y > 0 {
+            let next_x = y
+            if candidate.update == "add" { next_x = x + a }
+            if candidate.update == "multiply" { next_x = x * a }
+            if candidate.update == "hold" { next_x = x }
+            let next_y = y - 1
+            if candidate.reduce == "remainder" { next_y = x % y }
+            if candidate.reduce == "halve" { next_y = int(y / 2) }
+            if abs(next_x) > 65536 { return false }
+            x = next_x
+            y = next_y
+        }
+        if x != item(data,2) { return false }
+    }
+    return true
+}

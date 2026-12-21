@@ -18,16 +18,27 @@ def validate_source(source: str) -> None:
 
 def run_syn(source: str) -> str:
     validate_source(source)
-    if sys.platform != "linux":
-        raise RuntimeError("run_syn requires Linux resource limits")
-    # Start with the standard library only. Source is data on stdin, never Python code.
-    entry = ("import sys; sys.path.insert(0, sys.argv[1]); "
-             "from synapse.syn_action import _worker; _worker()")
+    # Source is data on stdin, never part of a command line.
+    entry = "import sys; sys.path.insert(0, sys.argv[1]); "
+    environment = {}
+    if sys.platform == "linux":
+        entry += "from synapse.syn_action import _worker; _worker()"
+        cwd = "/"
+    elif sys.platform == "win32":
+        entry += "from synapse.windows_action import launch; launch()"
+        from .windows_action import system_environment
+        cwd = str(Path(sys.executable).resolve().parent)
+        try:
+            environment = system_environment()
+        except OSError as exc:
+            raise RuntimeError("run_syn: Windows isolation unavailable") from exc
+    else:
+        raise RuntimeError("run_syn: isolation unavailable on this platform")
     try:
         process = subprocess.run(
             [sys.executable, "-I", "-B", "-S", "-c", entry, str(Path(__file__).resolve().parent.parent)],
             input=source.encode("utf-8"), stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-            env={}, cwd="/", timeout=6, check=True,
+            env=environment, cwd=cwd, timeout=6, check=True,
         )
         result = json.loads(process.stdout)
     except (OSError, subprocess.SubprocessError, ValueError) as exc:
@@ -65,16 +76,25 @@ def _validate(root, nodes):
                 raise ValueError("call outside the action profile")
 
 
-def _worker():
+def _linux_limits():
     import resource
-    from . import Interpreter, compile_to_ast
-    from .action_isolation import restrict_worker
-    from .durable_profile import _walk
-
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
     resource.setrlimit(resource.RLIMIT_AS, (256 << 20, 256 << 20))
     resource.setrlimit(resource.RLIMIT_CPU, (4, 4))
     resource.setrlimit(resource.RLIMIT_FSIZE, (0, 0))
+
+
+def _worker():
+    from . import Interpreter, compile_to_ast
+    from .durable_profile import _walk
+
+    if sys.platform == "linux":
+        from .action_isolation import restrict_worker
+        _linux_limits()
+    elif sys.platform == "win32":
+        from .windows_action import verify_worker as restrict_worker
+    else:
+        raise RuntimeError("unsupported action worker")
 
     class Output(list):
         used = 0
@@ -97,7 +117,7 @@ def _worker():
         try:
             restrict_worker()
         except Exception:
-            raise RuntimeError("required Linux syscall isolation unavailable") from None
+            raise RuntimeError("required worker isolation unavailable") from None
         root = compile_to_ast(source.decode("utf-8"))
         _validate(root, _walk(root))
         interpreter.interpret(root)

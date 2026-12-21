@@ -1671,7 +1671,7 @@ count Unicode code points. No normalization is implicit.
 | Expression | Result |
 | --- | --- |
 | `split(text, sep)` | A list preserving empty fields. An empty separator splits into code points. |
-| `join(sep, parts)` | A string joined from a list of strings. |
+| `join(sep, parts)` or `join(parts, sep)` | Exactly one string separator and one list of strings. No implicit conversions. |
 | `find(text, part)` | First zero-based index or -1. |
 | `contains(text, part)` | True when the substring occurs. |
 | `replace(text, old, new)` | All non-overlapping replacements, left to right. |
@@ -1751,15 +1751,16 @@ remain the responsibility of the existing SDK port.
 ### Experimental run_syn
 
 `run_syn(source)` returns the printed lines of a computational Syn program,
-joined with newlines. Linux only. It runs in a fresh process with an empty
-environment, a fresh interpreter and the mock LLM. Allowed constructs include
+joined with newlines. Linux and Windows use separate isolation backends.
+Both start a fresh interpreter with an empty Syn environment and mock LLM. Allowed constructs include
 functions, variables, assignments, conditionals, loops, literal containers,
 indexing, arithmetic, direct calls to approved computation functions and
 `llm(prompt "...")`. Member methods, nested execution, agent declarations,
 tools, clocks, randomness and host capabilities are excluded.
 
 Limits per call are 64 KiB of UTF-8 input and output each, 1,000,000 loop
-iterations, 256 MiB address space, 4 CPU seconds and a 6 second parent timeout.
+iterations, a 256 MiB memory limit (Linux address space or Windows process
+commit), 4 CPU seconds and a 6 second parent timeout.
 Resource exhaustion or a rejected program fails the call. Linux workers
 require libseccomp.so.2 and kernel filter support. The worker loads its
 trusted runtime, reads bounded input, then installs a default-deny syscall
@@ -1769,8 +1770,22 @@ response pipe, anonymous non-executable mappings and a short set of runtime
 operations. Opening files or sockets, creating processes and launching other
 programs are excluded. This filter is local to the action process.
 
-The worker still shares the OS user and namespaces with its parent. The
-filter complements resource limits and the language subset. Use a separate
+The Linux worker still shares its OS user and namespaces with the parent.
+
+On Windows 10 or later the launcher passes the standard handles to a
+fresh AppContainer SID with no requested capabilities. Process creation
+atomically attaches a one-process job with kill-on-close and memory
+and CPU limits. The worker checks job membership and its AppContainer
+token before parsing. The Windows process environment receives only
+the system directory as `SystemRoot`. Python, its libraries and Synapse
+must already be readable and executable by the container. A private
+checkout may be inaccessible. No ACLs are changed, no profile is installed
+and there is no fallback to unrestricted execution. Files explicitly
+available to AppContainers remain subject to Windows access rules.
+Windows uses OS access checks and the Syn computation profile. It does
+not reproduce the Linux syscall filter.
+
+These process controls complement the language subset. Use a separate
 OS isolation boundary for hostile workloads. Replaying a recorded outcome
 does not require starting a worker or loading libseccomp.
 

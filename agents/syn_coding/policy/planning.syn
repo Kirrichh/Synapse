@@ -1,0 +1,187 @@
+fn plan_list(input, material, empty, memo, lf) {
+    let lesson = list_lesson(material.text,input.task.statement,material.path,lf)
+    if not lesson.ok {
+        empty.reason = "INVALID_LIST_LESSON"
+        return empty
+    }
+    let result = {}
+    if lesson.discover or lesson.scan {
+        result = feature_search(lesson,memo,input.event.task_sha256)
+    }
+    if lesson.recall {
+        result = lag_transfer(lesson.rows,memo,input.event.task_sha256)
+    }
+    if not lesson.scan and not lesson.discover and not lesson.recall {
+        result = list_search(lesson,memo,input.event.task_sha256)
+        if lesson.kind == "int" and not lesson.transfer {
+            let expand = lesson.infer or result.reason == "NO_LIST_FIT"
+            if has(result,"program") {
+                let p = result.program
+                if p.gate == "all" and p.factor == 1 and has(["raw","negative","double"],p.transform) { expand = true }
+            }
+            if expand { result = lag_infer(lesson.rows,result) }
+            if not lesson.infer and result.reason == "NO_LIST_FIT" and lesson.name != "abs" {
+                let found = feature_search(lesson,memo,input.event.task_sha256)
+                if found.reason != "NO_FEATURE_FIT" { result = found }
+            }
+        }
+    }
+    let review = public_review()
+    review.observations = result.observations
+    if not has(result,"program") and not has(result,"lag") and not has(result,"features") {
+        empty.reason = result.reason
+        review.action = "ABSTAIN"
+        empty.review = review
+        return empty
+    }
+    if has(result,"composition") { review.composition = result.composition }
+    if has(result,"list_stage") { review.list_stage = result.list_stage }
+    if has(result,"keys") { review.basis_keys = result.keys }
+    if has(result,"features") {
+        return study_patch(material,lesson.name,feature_body(result.features,lesson.scan,lf),lf,empty,review,result.reason)
+    }
+    if has(result,"lag") {
+        return study_patch(material,lesson.name,lag_body(result.lag,result.op,lesson.recall,lf),lf,empty,review,result.reason)
+    }
+    return study_patch(material,lesson.name,list_body(result.program,lf),lf,empty,review,result.reason)
+}
+fn plan_study(input, materials, paths, task_terms, empty, memo) {
+    if len(paths) != 1 { return empty }
+    let path = item(paths,0)
+    if not ends_with(path,".py") { return empty }
+    let lf = input.text_format.line_feed
+    for material in materials {
+        if material.path == path and len(material.text) <= 4096 {
+            let scale = 1
+            if starts_with(material.text,"# syn-list ") {
+                return plan_list(input,material,empty,memo,lf)
+            }
+            let lesson = study_lesson(material.text,task_terms,lf,input.task.statement,path)
+            let example_contract = {}
+            if lesson.reason == "STUDY_LESSON" {
+                if len(lesson.hints) == 0 {
+                    if not stub_document(material.text,lesson.name,lf) {
+                        empty.reason = "STUDY_TARGET_NOT_UNIQUE_STUB"
+                        return empty
+                    }
+                    let result = {}
+                    if has(lesson,"compose") {
+                        if lesson.hierarchy {
+                            result = hierarchical_search(lesson.examples,memo,input.event.task_sha256)
+                        } else {
+                            if lesson.broad { result = wide_search(lesson.examples) } else { result = poly_compose(lesson.examples,memo) }
+                        }
+                    } else { result = poly_search(lesson.examples) }
+                    if not has(result,"expression") {
+                        empty.reason = result.reason
+                        let rejection = public_review()
+                        rejection.action = "ABSTAIN"
+                        rejection.observations = result.observations
+                        empty.review = rejection
+                        return empty
+                    }
+                    let review = public_review()
+                    review.observations = result.observations
+                    if has(result,"keys") {
+                        review.basis_keys = result.keys
+                        if has(result,"recipe") { review.recipe = result.recipe }
+                    } else {
+                        if len(result.pattern) > 0 { review.pattern = result.pattern }
+                    }
+                    let body = "    if a < 0 or b < 0:" + lf + "        raise ValueError" + lf + "    return " + result.expression + lf
+                    return study_patch(material,lesson.name,body,lf,empty,review,result.reason)
+                }
+                // A numeric lesson must not shadow a contradictory task or
+                // a second text description. Require a complete request.
+                let prompt_text = lower_text(input.task.statement)
+                let prefix = "implement " + lesson.name + " in " + path
+                if prompt_text != prefix + " according to the given input examples." and prompt_text != prefix + " from examples." {
+                    let task = recurrence_task(input.task.statement,path)
+                    if not task.ok { return empty }
+                    if task.name != lesson.name or task.index == 1 or task.update == "" or task.scale != 1 or lesson.signed { return empty }
+                    example_contract = task
+                }
+            }
+            if lesson.reason == "NO_STUDY_LESSON" {
+                let task = recurrence_task(input.task.statement,path)
+                if not task.ok { return empty }
+                scale = task.scale
+                lesson = recurrence_document(material.text,task,path,lf,memo)
+                if lesson.reason == "NO_STUDY_LESSON" { return empty }
+            }
+            if lesson.reason != "STUDY_LESSON" {
+                empty.reason = lesson.reason
+                return empty
+            }
+            if not stub_document(material.text,lesson.name,lf) {
+                empty.reason = "STUDY_TARGET_NOT_UNIQUE_STUB"
+                return empty
+            }
+            let reductions = []
+            for op in ["remainder","decrement","halve"] {
+                if has(lesson.hints,op) { reductions = reductions + [op] }
+            }
+            let updates = []
+            for op in ["transfer","add","multiply","hold"] {
+                if has(lesson.hints,op) { updates = updates + [op] }
+            }
+            // A documented rule constrains every free choice. Example lessons
+            // must instead distinguish a unique hypothesis on their own.
+            let fits = []
+            let offset = 0
+            let documented = has(lesson,"rule")
+            if documented { offset = lesson.rule.index }
+            for seed in [-1,0,1] {
+                for update in updates {
+                    for reduce in reductions {
+                        let hypothesis = {"seed":seed,"update":update,"reduce":reduce}
+                        let admissible = true
+                        if documented { admissible = seed == lesson.rule.seed and update == lesson.rule.update and reduce == "decrement" }
+                        if admissible and study_fits(hypothesis,lesson.examples,lesson.signed) {
+                            fits = fits + [hypothesis]
+                            if len(fits) > 1 {
+                                empty.reason = "AMBIGUOUS_STUDY_HYPOTHESIS"
+                                return empty
+                            }
+                        }
+                    }
+                }
+            }
+            if len(fits) == 0 {
+                empty.reason = "NO_STUDY_HYPOTHESIS"
+                return empty
+            }
+            let chosen = fits[0]
+            if documented {
+                if not recurrence_checks(chosen,lesson.rule,scale) {
+                    empty.reason = "RECURRENCE_CHECK_FAILED"
+                    return empty
+                }
+            }
+            if len(example_contract) > 0 {
+                if chosen.seed != example_contract.seed or chosen.update != example_contract.update or chosen.reduce != "decrement" {
+                    empty.reason = "EXAMPLE_TASK_CONFLICT"
+                    return empty
+                }
+            }
+            let review = public_review()
+            let reason = "LOCAL_STUDY_SYNTHESIS"
+            if documented {
+                review.observations = lesson.observations
+                reason = "LOCAL_RECURRENCE_SYNTHESIS"
+                if has(lesson,"reused") {
+                    reason = "LOCAL_RECURRENCE_RECALL"
+                    review.basis_keys = [recurrence_key(lesson.rule)]
+                } else {
+                    // A transformed output does not certify the plain rule.
+                    if scale == 1 { review.rule = lesson.rule } else {
+                        review.basis_keys = [recurrence_key(lesson.rule)]
+                    }
+                }
+            }
+            let body = study_body(chosen,lesson.signed,offset,scale,lf)
+            return study_patch(material,lesson.name,body,lf,empty,review,reason)
+        }
+    }
+    return empty
+}

@@ -1,0 +1,206 @@
+// A finite polynomial grammar over the nonnegative integers. Each intermediate
+// is a leaf or a pair of leaves. A root may combine any two intermediates.
+// Keep arithmetic isolated from rendering. No lesson text becomes an operator.
+fn poly_value(op, x, y) {
+    if op == "+" { return x + y }
+    if op == "-" { return x - y }
+    assert op == "*", "polynomial operator"
+    return x * y
+}
+fn poly_vector(op, left, right) {
+    if op == "+" { return vadd(left,right) }
+    if op == "-" { return vsub(left,right) }
+    assert op == "*", "vector operator"
+    return vmul(left,right)
+}
+fn poly_matches(op, left, right, examples) {
+    for i in range(len(examples)) {
+        if poly_value(op,left[i],right[i]) != examples[i][2] { return false }
+    }
+    return true
+}
+fn poly_terms(points) {
+    let xs = []
+    let ys = []
+    let ones = []
+    for p in points {
+        xs = xs + [p[0]]
+        ys = ys + [p[1]]
+        ones = ones + [1]
+    }
+    let leaves = [{"code":"a","node":["id","a","a"],"values":xs},{"code":"b","node":["id","b","b"],"values":ys},{"code":"1","node":["id","1","1"],"values":ones}]
+    let variants = leaves
+    let known = [xs,ys,ones]
+    for left in leaves {
+        for right in leaves {
+            for op in ["+","-","*"] {
+                let values = poly_vector(op,left.values,right.values)
+                if not has(known,values) {
+                    let code = "(" + left.code + " " + op + " " + right.code + ")"
+                    variants = variants + [{"code":code,"values":values,"node":[op,left.code,right.code]}]
+                    known = known + [values]
+                }
+            }
+        }
+    }
+    return variants
+}
+fn poly_disagreement(points,best,code,signature,values) {
+    for i in range(len(points)) {
+        if values[i] != signature[i] {
+            let witness = {"kind":"distinguishing_input","a":points[i][0],"b":points[i][1],"first":best,"second":code,"first_value":signature[i],"second_value":values[i]}
+            return {"reason":"AMBIGUOUS_POLYNOMIAL","observations":[witness]}
+        }
+    }
+    assert false, "unequal signatures without witness"
+}
+// Canonicalize a two-variable expression by first use. A second solution
+// with exchanged variable roles witnesses the same parameterized tree.
+fn poly_slot(name, first) {
+    if name == "1" { return 2 }
+    if name == first { return 0 }
+    return 1
+}
+fn poly_pattern(op, left, right, code) {
+    if not contains(code,"a") or not contains(code,"b") or len(code) <= 7 { return {} }
+    let first = "a"
+    if find(code,"b") < find(code,"a") { first = "b" }
+    let tree = [op]
+    for node in [left,right] {
+        tree = tree + [[node[0],poly_slot(node[1],first),poly_slot(node[2],first)]]
+    }
+    return {"schema":"poly.pattern/v1","tree":tree,"first":first}
+}
+fn check_pattern(record) {
+    if not has(record,"pattern") { return true }
+    assert record.procedure == "public" and not has(record,"rule") and not has(record,"basis_keys"), "pattern ownership"
+    let p = record.pattern
+    assert type(p) == "dict" and len(p) == 3 and p.schema == "poly.pattern/v1" and has(["a","b"],p.first), "pattern shape"
+    let tree = p.tree
+    assert type(tree) == "list" and len(tree) == 3 and has(["+","-","*"],tree[0]), "pattern root"
+    let seen = []
+    let compound = false
+    for branch in [tree[1],tree[2]] {
+        assert type(branch) == "list" and len(branch) == 3 and has(["id","+","-","*"],branch[0]), "pattern branch"
+        if branch[0] == "id" {
+            assert branch[1] == branch[2], "identity slot"
+        } else { compound = true }
+        for slot in [branch[1],branch[2]] {
+            assert type(slot) == "int" and slot >= 0 and slot <= 2, "pattern slot"
+            if slot != 2 and not has(seen,slot) { seen = seen + [slot] }
+        }
+    }
+    assert compound and seen == [0,1], "two independent slots required"
+    return true
+}
+// Derive the library from retained evidence. No cached skill can survive
+// forgetting, evade a negative label or become its own training example.
+fn poly_library(memo) {
+    let groups = []
+    for sample in memo.samples {
+        if has(sample,"pattern") {
+            let group = {}
+            for entry in groups {
+                if entry.tree == sample.pattern.tree { group = entry }
+            }
+            if len(group) == 0 {
+                group = {"tree":sample.pattern.tree,"blocked":false,"support":[]}
+                groups = groups + [group]
+            }
+            if sample.label < 0 { group.blocked = true }
+            for trace in memo.traces {
+                if trace.key == sample.task { group.blocked = true }
+            }
+            group.support = group.support + [sample]
+        }
+    }
+    let library = []
+    for group in groups {
+        if not group.blocked {
+            let selected = {}
+            for x in group.support {
+                for y in group.support {
+                    if x.pattern.first == "a" and y.pattern.first == "b" and x.task != y.task and x.proposal != y.proposal and x.source != y.source {
+                        selected = {"tree":group.tree,"keys":[x.task,y.task],"refs":[x.source,y.source]}
+                    }
+                }
+            }
+            if len(selected) > 0 { library = library + [selected] }
+        }
+    }
+    return library
+}
+fn poly_branch(node, arguments) {
+    let x = arguments[node[1]]
+    if node[0] == "id" { return x }
+    let y = arguments[node[2]]
+    return {"code":"(" + x.code + " " + node[0] + " " + y.code + ")","values":poly_vector(node[0],x.values,y.values)}
+}
+fn poly_compose(examples, memo) {
+    let library = poly_library(memo)
+    if len(library) == 0 { return {"reason":"NO_VERIFIED_PATTERN","observations":[]} }
+    if len(library) > 4 { return {"reason":"PATTERN_SEARCH_LIMIT","observations":[]} }
+    // Substituting depth-one arguments into a depth-two tree gives degree
+    // at most eight in each variable. Compare all fits on a 9 by 9 grid.
+    let points = examples
+    for a in range(9) {
+        for b in range(9) { points = points + [[a,b]] }
+    }
+    let terms = poly_terms(points)
+    let best = ""
+    let signature = []
+    let chosen = {}
+    for skill in library {
+        let tree = skill.tree
+        for x in terms {
+            for y in terms {
+                let arguments = [x,y,terms[2]]
+                let left = poly_branch(tree[1],arguments)
+                let right = poly_branch(tree[2],arguments)
+                if poly_matches(tree[0],left.values,right.values,examples) {
+                    let values = poly_vector(tree[0],left.values,right.values)
+                    let code = "(" + left.code + " " + tree[0] + " " + right.code + ")"
+                    if best != "" and values != signature {
+                        return poly_disagreement(points,best,code,signature,values)
+                    }
+                    if best == "" or len(code) < len(best) {
+                        best = code
+                        signature = values
+                        chosen = skill
+                    }
+                }
+            }
+        }
+    }
+    if best == "" { return {"reason":"NO_COMPOSITION_FIT","observations":[]} }
+    let evidence = {"kind":"verified_composition","tree":chosen.tree,"expression":best,"evidence_refs":chosen.refs}
+    return {"reason":"LOCAL_POLYNOMIAL_COMPOSITION","expression":best,"keys":chosen.keys,"observations":[evidence]}
+}
+// Abstract a proper subtree by local first use. Equal slots stay tied.
+// A root and its sibling are context, not part of the shared operation.
+fn shared_node(branch) {
+    if branch[0] == "id" { return [] }
+    let slots = []
+    let node = [branch[0]]
+    for arg in [branch[1],branch[2]] {
+        if arg == 2 { node = node + [2] } else {
+            if not has(slots,arg) { slots = slots + [arg] }
+            node = node + [int(arg != slots[0])]
+        }
+    }
+    if len(slots) == 0 or (branch[0] == "-" and branch[1] == branch[2]) { return [] }
+    return node
+}
+fn check_recipe(record) {
+    if not has(record,"recipe") { return true }
+    assert record.procedure == "public" and has(record,"basis_keys") and len(record.basis_keys) == 2 and not has(record,"pattern") and not has(record,"rule"), "recipe ownership"
+    let r = record.recipe
+    assert type(r) == "dict" and len(r) == 5 and r.schema == "poly.recipe/v1", "recipe schema"
+    assert type(r.fragment) == "list" and len(r.fragment) == 3 and has(["+","-","*"],r.fragment[0]), "fragment operator"
+    for s in [r.fragment[1],r.fragment[2]] { assert type(s) == "int" and s >= 0 and s <= 2, "fragment slot" }
+    assert shared_node(r.fragment) == r.fragment, "noncanonical fragment"
+    assert has(["+","-","*"],r.op) and type(r.reverse) == "bool" and (not r.reverse or r.op == "-"), "recipe operator"
+    assert type(r.arg) == "int" and (r.arg == 1 or (r.arg == 0 and has(r.fragment,1))), "recipe arguments"
+    for k in record.basis_keys { valid_hash(k) }
+    return true
+}

@@ -1,0 +1,244 @@
+fn shared_library(memo, terms, structures) {
+    let groups = []
+    for row in memo.samples {
+        if has(row,"pattern") {
+            let tree = row.pattern.tree
+            for node in semantic_nodes(tree,terms,structures) {
+                let group = {}
+                for g in groups { if g.node == node { group = g } }
+                if len(group) == 0 {
+                    group = {"node":node,"rows":[],"blocked":false}
+                    groups = groups + [group]
+                }
+                if row.label < 0 { group.blocked = true }
+                if live_lesson(row,memo) { group.rows = group.rows + [row] }
+            }
+        }
+    }
+    let fragments = []
+    for g in groups {
+        if not g.blocked {
+            let pair = []
+            for x in g.rows {
+                for y in g.rows {
+                    if len(pair) == 0 and x.pattern.tree[0] != y.pattern.tree[0] and independent_lesson(x,y) {
+                        pair = [x,y]
+                    }
+                }
+            }
+            if len(pair) > 0 { fragments = fragments + [{"node":g.node,"pair":pair,"rows":g.rows}] }
+        }
+    }
+    return fragments
+}
+// Reconstruct both parents for a verified intermediate. The two task
+// keys must still resolve to independently supported, different roots.
+fn recipe_parents(skill, row) {
+    let parents = []
+    for k in row.basis_keys {
+        let found = []
+        for source in skill.rows {
+            if source.task == k and independent_lesson(row,source) { found = found + [source] }
+        }
+        if len(found) != 1 { return [] }
+        parents = parents + found
+    }
+    if not independent_lesson(parents[0],parents[1]) or parents[0].pattern.tree[0] == parents[1].pattern.tree[0] { return [] }
+    return parents
+}
+fn recipe_veto(memo, recipe) {
+    for s in memo.samples {
+        if has(s,"recipe") and s.recipe == recipe and s.label < 0 { return true }
+    }
+    return false
+}
+fn join_term(op, left, right) {
+    return {"code":"(" + left.code + " " + op + " " + right.code + ")","values":poly_vector(op,left.values,right.values)}
+}
+fn apply_recipe(r, args) {
+    let part = poly_branch(r.fragment,args)
+    let other = args[r.arg]
+    if r.reverse { return join_term(r.op,other,part) }
+    return join_term(r.op,part,other)
+}
+// One vote per distinct polynomial. A grid of nine values per variable
+// separates every candidate (degree <= 6). No target labels on the grid.
+fn keep_fit(fits, term, examples, recipe, layer, sources) {
+    for i in range(len(examples)) {
+        if term.values[i] != examples[i][2] { return fits }
+    }
+    for fit in fits { if term.values == fit.term.values { return fits } }
+    return fits + [{"term":term,"recipe":recipe,"layer":layer,"sources":sources}]
+}
+fn explore_recipes(skill, fits, args, examples, memo) {
+    for op in ["+","-","*"] {
+        for arg in [0,1] {
+            if arg == 1 or has(skill.node,1) {
+                for reverse in [false,true] {
+                    if not reverse or op == "-" {
+                        let r = {"schema":"poly.recipe/v1","fragment":skill.node,"op":op,"arg":arg,"reverse":reverse}
+                        if not recipe_veto(memo,r) {
+                            fits = keep_fit(fits,apply_recipe(r,args),examples,r,"combine",skill.pair)
+                        }
+                    }
+                }
+            }
+        }
+    }
+    return fits
+}
+fn extend_recipe(row, parents, fits, args, examples) {
+    let r = row.recipe
+    let part = poly_branch(r.fragment,args)
+    let compound = apply_recipe(r,args)
+    let sources = parents + [row]
+    let outer = poly_branch(r.fragment,[compound,args[1],args[2]])
+    fits = keep_fit(fits,outer,examples,r,"outer",sources)
+    let left = apply_recipe(r,[part,args[1],args[2]])
+    fits = keep_fit(fits,left,examples,r,"left",sources)
+    // Feed the replaced argument into the local first slot on either side.
+    let other = poly_branch(r.fragment,[args[1],args[0],args[2]])
+    let right = apply_recipe(r,[args[0],other,args[2]])
+    return keep_fit(fits,right,examples,r,"right",sources)
+}
+// Minimize the largest surviving class, then expected survivors under
+// a uniform prior. Lexicographic enumeration breaks remaining ties.
+fn next_probe(fits, points, start) {
+    if start >= 8 { return {"reason":"EXAMPLE_LIMIT","observations":[]} }
+    let best = {}
+    let worst = len(fits)
+    let cost = len(fits) * len(fits)
+    for i in range(len(points)) {
+        if i >= start {
+            let predictions = []
+            let counts = []
+            let outputs = []
+            for f in fits { outputs = outputs + [f.term.values[i]] }
+            let run = 0
+            let last = 0
+            for value in sorted(outputs) {
+                if run > 0 and value != last {
+                    counts = counts + [run]
+                    run = 0
+                }
+                if run == 0 { predictions = predictions + [value] }
+                last = value
+                run = run + 1
+            }
+            counts = counts + [run]
+            if predictions[0] >= -256 and last <= 256 and len(counts) > 1 {
+                let peak = counts[argmax(counts)]
+                let score = dot(counts,counts)
+                if peak < worst or (peak == worst and score < cost) {
+                    worst = peak
+                    cost = score
+                    best = {"kind":"next_experiment","a":points[i][0],"b":points[i][1],"hypotheses":len(fits),"worst_remaining":peak,"sum_squared":score,"predictions":predictions,"counts":counts}
+                }
+            }
+        }
+    }
+    if len(best) == 0 { return {"reason":"NO_SAFE_EXPERIMENT","observations":[]} }
+    return {"reason":"NEED_EXPERIMENT","observations":[best]}
+}
+fn hierarchical_search(examples, memo, target) {
+    let points = search_points(examples)
+    let terms = poly_terms(points)
+    let catalogue = depth_two(terms)
+    let skills = shared_library(memo,terms,catalogue.structures)
+    if len(skills) == 0 { return {"reason":"NO_SHARED_FRAGMENT","observations":[]} }
+    if len(skills) > 4 { return {"reason":"FRAGMENT_LIMIT","observations":[]} }
+    let orders = [[terms[0],terms[1],terms[2]],[terms[1],terms[0],terms[2]]]
+    let fits = []
+    for skill in skills {
+        for args in orders { fits = explore_recipes(skill,fits,args,examples,memo) }
+    }
+    let expanded = []
+    for row in memo.samples {
+        if has(row,"recipe") and live_lesson(row,memo) and row.task != target and not has(expanded,row.recipe) and not recipe_veto(memo,row.recipe) {
+            for skill in skills {
+                if skill.node == row.recipe.fragment {
+                    let parents = recipe_parents(skill,row)
+                    if len(parents) == 2 {
+                        if len(expanded) >= 8 { return {"reason":"RECIPE_LIMIT","observations":[]} }
+                        expanded = expanded + [row.recipe]
+                        for args in orders { fits = extend_recipe(row,parents,fits,args,examples) }
+                    }
+                }
+            }
+        }
+    }
+    if len(fits) == 0 { return {"reason":"NO_HIERARCHICAL_FIT","observations":[]} }
+    if len(fits) > 1 { return next_probe(fits,points,len(examples)) }
+    let chosen = fits[0]
+    let audit = challenge(examples,points,catalogue.pool,chosen.term)
+    if not has(audit,"expression") { return audit }
+    let keys = []
+    let refs = []
+    for s in chosen.sources {
+        if s.task == target { return {"reason":"CYCLIC_SUPPORT","observations":[]} }
+        keys = keys + [s.task]
+        refs = refs + [s.source]
+    }
+    let evidence = {"kind":"verified_hierarchy","recipe":chosen.recipe,"layer":chosen.layer,"expression":chosen.term.code,"evidence_refs":refs}
+    let result = {"reason":"LOCAL_HIERARCHICAL_SYNTHESIS","expression":chosen.term.code,"keys":keys,"observations":[evidence] + audit.observations}
+    if chosen.layer == "combine" { result.recipe = chosen.recipe }
+    return result
+}
+fn poly_search(examples) {
+    // All candidates have degree at most four in each variable. Two different
+    // such polynomials must disagree on the 5 x 5 grid by the root bound,
+    // applied to each variable in turn. No target labels are inferred here.
+    let points = examples
+    for a in range(5) {
+        for b in range(5) { points = points + [[a,b]] }
+    }
+    let terms = poly_terms(points)
+    let best = ""
+    let signature = []
+    let matches = 0
+    let pattern = {}
+    // The operator set includes times one, so even leaves and first-level
+    // terms occur among the roots. Prefer their shorter representation.
+    for left in terms {
+        for right in terms {
+            for op in ["+","-","*"] {
+                if op == "-" or left.code <= right.code {
+                    if poly_matches(op,left.values,right.values,examples) {
+                        let values = poly_vector(op,left.values,right.values)
+                        let code = "(" + left.code + " " + op + " " + right.code + ")"
+                        if op == "*" and left.code == "1" { code = right.code }
+                        if op == "*" and right.code == "1" { code = left.code }
+                        if matches > 0 and values != signature {
+                            return poly_disagreement(points,best,code,signature,values)
+                        }
+                        matches = matches + 1
+                        if best == "" or len(code) < len(best) {
+                            best = code
+                            signature = values
+                            pattern = poly_pattern(op,left.node,right.node,code)
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if matches == 0 { return {"reason":"NO_POLYNOMIAL_FIT","observations":[]} }
+    let evidence = {"kind":"polynomial_fit","examples":len(examples),"terms":len(terms),"matches":matches,"expression":best}
+    return {"reason":"LOCAL_POLYNOMIAL_SYNTHESIS","observations":[evidence],"expression":best,"pattern":pattern}
+}
+fn study_patch(material, name, body, lf, empty, review, reason) {
+    let path = material.path
+    // The one admitted edit replaces a uniquely identified, explicit
+    // placeholder, not arbitrary pre-existing function code.
+    let header = "def " + name + "(a, b):" + lf
+    let old = header + "    raise NotImplementedError" + lf + lf
+    let replacement = header + body + lf
+    let replaced = replace_unique(lf + material.text,lf + old,lf + replacement)
+    if replaced.count != 1 {
+        empty.reason = "STUDY_TARGET_NOT_UNIQUE_STUB"
+        return empty
+    }
+    let rewritten = substring(replaced.text,1)
+    let edit = {"path":path,"old":old,"new":replacement}
+    return {"action":"RETAIN_LOCAL","reason":reason,"review":review,"proposal":{"alternatives":[{"edits":[edit]}]}, "candidate":{"diff_text":local_diff(path,material.text,rewritten,lf),"touched_files":[path]}}
+}

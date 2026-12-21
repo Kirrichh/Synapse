@@ -1,0 +1,113 @@
+fn predictions(pool,values) {
+    let v = [0]
+    for x in values { v = v + [-2*x,-x,x,2*x] }
+    let result = []
+    let chunk = []
+    for block in pool.blocks {
+        let offset = v[block[1]] + v[block[2]]
+        for index in block[0] {
+            chunk = chunk + [v[index]+offset]
+            if len(chunk) == 64 { result = result + chunk chunk = [] }
+        }
+    }
+    return result + chunk
+}
+fn collisions(values) {
+    let cost = 0
+    let worst = 0
+    let n = 0
+    let last = 0
+    for value in sorted(values) {
+        if value != last { n = 0 last = value }
+        n = n+1
+        cost = cost+2*n-1
+        if n > worst { worst = n }
+    }
+    return [cost,worst]
+}
+// The second probe may depend on the first answer. A singleton leaf
+// needs no further observation. No future labels enter this calculation.
+fn continuation(group,table) {
+    let best = [len(group)*len(group),len(group)]
+    if len(group) > 1 {
+        for row in table {
+            let values = []
+            for i in group { values = values + [row[i]] }
+            let cost = collisions(values)
+            if cost < best { best = cost }
+            if best[1] == 1 { return best }
+        }
+    }
+    return best
+}
+fn lookahead(values,table) {
+    let entries = []
+    for i in range(len(values)) { entries = entries + [[values[i],i]] }
+    let last = 0
+    let group = []
+    let total = 0
+    let worst = 0
+    for entry in sorted(entries) {
+        if last != entry[0] and len(group) > 0 {
+            let cost = continuation(group,table)
+            total = total+cost[0]
+            worst = max(worst,cost[1])
+            group = []
+        }
+        last = entry[0]
+        group = group + [entry[1]]
+    }
+    let cost = continuation(group,table)
+    return [total+cost[0],max(worst,cost[1])]
+}
+fn design_question(lesson,pool,first,second,teachers,coverage,room) {
+    if room < 1 { return lag_failure("EXAMPLE_LIMIT") }
+    let probes = signals()
+    let net = probe_network(teachers,probes)
+    let horizon = 0
+    let scope = "neural"
+    if not net.active { scope = "witness" }
+    if pool.size <= 3072 and lesson.strategy != "ranked" {
+        scope = "survivors"
+        horizon = 1
+        if pool.size <= 24 and room >= 2 and lesson.strategy == "expanding" { horizon = 2 }
+    }
+    let table = []
+    let space = feature_space()
+    if horizon == 2 {
+        for xs in probes { table = table + [predictions(pool,feature_row(space,xs))] }
+    }
+    let best = []
+    let obs = {}
+    for i in range(len(probes)) {
+        let xs = probes[i]
+        let x = feature_trace(first,xs,0,false)
+        let y = feature_trace(second,xs,0,false)
+        if x != y {
+            let score = [-net.scores[i],i]
+            let design = {"scope":scope,"neural":net.active,"score":net.scores[i]}
+            if horizon > 0 {
+                let values = []
+                if horizon == 2 { values = table[i] } else { values = predictions(pool,feature_row(space,xs)) }
+                let cost = collisions(values)
+                score = cost + score
+                design.sum_squares = cost[0]
+                design.worst = cost[1]
+                if horizon == 2 {
+                    let future = lookahead(values,table)
+                    score = future + score
+                    design.future_sum_squares = future[0]
+                    design.future_worst = future[1]
+                }
+            }
+            if len(best) == 0 or score < best {
+                best = score
+                obs = {"kind":"feature_experiment","phase":"separate","a":xs,"b":0,"first":first,"second":second,"first_value":x,"second_value":y,"design":design}
+            }
+        }
+    }
+    if len(best) == 0 { return lag_failure("UNSEPARATED_FEATURES") }
+    coverage.horizon = horizon
+    obs.coverage = coverage
+    return feature_question(lesson.rows,obs)
+}

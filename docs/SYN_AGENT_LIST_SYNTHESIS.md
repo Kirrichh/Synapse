@@ -208,6 +208,79 @@ does not teach itself. This path does not accept a source expression or
 an operator name from the lesson. The renderer uses fixed fragments and
 validated integers. The policy runs in Syn, the target exercise in Python.
 
+### Investigation modes (V11 through V15)
+
+Use the exact task statement
+`Implement NAME in PATH from expanding feature operations.` with a
+`# syn-list NAME` source. The policy executes entirely in Syn. These
+opt-in modes share the list data syntax, scalar output and authority gates.
+
+| Word before `feature operations` | Search |
+| --- | --- |
+| `audited` | One or two distinct signed terms, exact count, two reserved controls |
+| `ranked` | Same search with learned question ordering when supported |
+| `composed` | Extend a confirmed pair with one term |
+| `adaptive` | Additionally vary one inherited coefficient |
+| `expanding` | Consider the full three-term family even when no inherited fit remains |
+
+Two independent, live, positively verified source tasks must support a
+compatible template before composition. The first compatible pair in retained
+order defines the anchors. Their transforms, strides and unary/product forms
+must agree. The descriptors or coefficients may differ. The target cannot
+serve as a parent. The local search first attempts each unchanged source
+(100 extensions), then varies one coefficient (400 possibilities per
+source and slot). The first nonempty family defines the local count.
+
+The inventory joins signed columns against exact residuals on working
+examples. For 27 features with four nonzero coefficients there are 108
+singletons, 5,616 pairs and 187,200 triples. A sorted prefix represents
+all possible earlier columns of a suffix without materializing every triple.
+A hypothesis must use distinct descriptors in canonical order.
+`coverage.survivors` counts all fits in the admitted grammar,
+`local` counts fits in the selected family and `outside` is the difference.
+A positive difference shows omissions even when a local fit looks unique.
+These counts say nothing about functions outside this finite grammar.
+A unique simpler fit is refused in composition modes. Use an audited
+lesson to learn it. Inconsistent data yields no candidate.
+
+Thirty bounded probe signals are available. Each eligible first probe
+must separate the two reported witnesses. The ranker takes at most eight
+distinct live positive source programs. Opposite ReLU responses to each
+program form a hidden representation. Three passes of signed integer
+updates fit a linear output to the number of sources responding per
+probe. This estimates activity, without using future labels or acceptance
+commands. Rebuilding the weights removes stale influence after forgetting.
+The model influences experiment order only. It cannot certify a program.
+
+* Above 3,072 survivors use the learned ranking, falling back to the first
+  separating witness with fewer than two sources. The ranked mode always
+  uses this path. Horizon zero means no exact partition scoring.
+* Otherwise minimize the sum of squared answer bucket sizes followed by
+  the largest bucket. This minimizes expected remaining size under a
+  uniform prior. The learned score and probe order break ties.
+* In expanding mode with at most 24 survivors and two free observation
+  slots, choose the best second probe separately in every first-answer
+  bucket. Minimize total second-step collision mass, worst leaf, then
+  immediate cost. Recompute after receiving the actual answer.
+  Thresholds are deterministic work budgets, independent of host timing.
+
+The 20-row limit reserves the original 16-element validation signal
+and a second control `[2,0,-1,-2,1,1,-1,0,2,-1,1,0,-2,1,2,0,-1]` with
+seed -2. Neither control resolves ambiguity. A disagreement vetoes the
+candidate. A missing control prompts a validation question.
+
+A candidate records the two anchor tasks and evidence references.
+Composition schemas v1, v2 and v3 distinguish exact inheritance, a free
+coefficient and independent expansion. In v3 the parents authorize the
+search and do not imply algebraic derivation. Only a separate positive
+decision-bound outcome makes the triple reusable in
+`from verified feature operations.` for a prefix sequence. Compaction
+blocks reuse through a missing parent. Forgetting removes dependent
+records. A negative observation quarantines the corresponding terms.
+
+Run the durable examples and independent enumeration checks with
+`python -m pytest -q acceptance/syn_agent/test_expanding_design.py acceptance/syn_agent/test_feature_composition.py`.
+
 ### Method and scope
 
 [Ouyang et al.](https://arxiv.org/abs/1710.03319v2) motivated the

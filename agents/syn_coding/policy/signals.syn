@@ -1,0 +1,89 @@
+// Agent-owned compact state. The canonical runtime owns persistence and audit.
+// No filesystem, provider or Synapse system-memory access occurs here.
+
+fn item(values, wanted) {
+    assert wanted >= 0 and wanted < len(values), "index outside bounded data"
+    return values[wanted]
+}
+fn has(values, wanted) {
+    for value in values { if value == wanted { return true } }
+    return false
+}
+fn lower_text(text) {
+    // Keep the accepted alphabet stable. Full Unicode folding would also
+    // map characters outside the task grammar into valid identifiers.
+    let result = ""
+    for c in text {
+        if (c >= "A" and c <= "Z") or (c >= "А" and c <= "Я") or c == "Ё" {
+            result = result + lower(c)
+        } else {
+            result = result + c
+        }
+    }
+    return result
+}
+fn terms(text) {
+    assert type(text) == "str" and len(text) <= 8192, "text budget"
+    let result = []
+    let current = ""
+    for character in lower_text(text) + " " {
+        if (character >= "a" and character <= "z") or (character >= "а" and character <= "я") or character == "ё" or (character >= "0" and character <= "9") or character == "_" {
+            current = current + character
+        } else {
+            if len(current) > 2 and not has(result, current) and len(result) < 64 {
+                result = result + [current]
+            }
+            current = ""
+        }
+    }
+    return result
+}
+fn overlap(left, right) {
+    let count = 0
+    for term in left { if has(right, term) { count = count + 1 } }
+    return count
+}
+fn features(proposal, public_task) {
+    let count = 0
+    let size = 0
+    let deleting = 0
+    let creating = 0
+    let new_terms = []
+    for alternative in proposal.alternatives {
+        for edit in alternative.edits {
+            count = count + 1
+            size = size + len(edit.old) + len(edit.new)
+            if edit.new == "" { deleting = 1 }
+            if edit.old == "" { creating = 1 }
+            if len(edit.new) <= 8192 { new_terms = new_terms + terms(edit.new) }
+        }
+    }
+    let one_alternative = 0
+    let one_edit = 0
+    let many_edits = 0
+    let small = 0
+    let related = 0
+    if len(proposal.alternatives) == 1 { one_alternative = 1 }
+    if count == 1 { one_edit = 1 }
+    if count > 1 { many_edits = 1 }
+    if size <= 80 { small = 1 }
+    if overlap(terms(public_task), new_terms) > 0 { related = 1 }
+    return [1,one_alternative,one_edit,many_edits,small,deleting,creating,related]
+}
+fn score(weights, vector) {
+    return dot(weights,vector)
+}
+fn train(samples) {
+    let weights = [0,0,0,0,0,0,0,0]
+    for sample in samples {
+        if sample.label * score(weights, sample.features) <= 0 {
+            weights = clip(vadd(weights,scale(sample.features,sample.label)),-4096,4096)
+        }
+    }
+    return weights
+}
+fn valid_vector(vector) {
+    assert type(vector) == "list" and len(vector) == 8, "feature shape"
+    for value in vector { assert type(value) == "int" and (value == 0 or value == 1), "feature domain" }
+    assert item(vector,0) == 1, "bias feature"
+}

@@ -1,0 +1,39 @@
+// Each verified program supplies two opposite hidden ReLU units.
+// Learn integer output weights by predicting whether the program
+// responds on a probe. Rebuild from live observations on every turn.
+fn probe_network(rows,probes) {
+    let hidden = []
+    let seen = []
+    for s in rows {
+        if not has(seen,s.list_stage.terms) and len(hidden) < 8 {
+            let response = []
+            for xs in probes {
+                let y = feature_trace(s.list_stage.terms,xs,0,false)
+                response = response + [max(0,y)+max(0,-y)]
+            }
+            hidden = hidden + [response]
+            seen = seen + [s.list_stage.terms]
+        }
+    }
+    let scores = []
+    for xs in probes { scores = scores + [0] }
+    if len(hidden) < 2 { return {"active":false,"scores":scores} }
+    let weights = []
+    for unit in hidden { weights = weights + [0] }
+    let data = transpose(hidden)
+    for epoch in range(3) {
+        for x in data {
+            let positive = 0
+            for y in x { if y > 0 { positive = positive+1 } }
+            let error = positive*64 - dot(weights,x)
+            if error != 0 {
+                let step = 1
+                if error < 0 { step = -1 }
+                weights = vadd(weights,scale(x,step))
+            }
+        }
+    }
+    scores = []
+    for x in data { scores = scores + [dot(weights,x)] }
+    return {"active":true,"scores":scores}
+}

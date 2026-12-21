@@ -1,0 +1,90 @@
+fn transition(input) {
+    assert input.schema == "syn-agent.transition/v2", "input schema"
+    assert type(input.namespace) == "str" and len(input.namespace) > 0 and len(input.namespace) <= 128, "namespace"
+    assert type(input.max_calls) == "int" and input.max_calls >= 1 and input.max_calls <= 3, "call budget"
+    assert input.mode == "BROKER" or input.mode == "LOCAL", "agent execution mode"
+    check_procedures(input.procedures,input.mode)
+    assert type(input.explore_every) == "int" and input.explore_every >= 0 and input.explore_every <= 1000000, "exploration period"
+    let memo = upgrade_memory(input.memory)
+    check_memory(memo,input.namespace)
+    assert type(input.commands) == "list" and type(input.feedback) == "list", "update collections"
+    assert len(input.commands) <= 128 and len(input.feedback) <= 16, "update budget"
+    for feedback in input.feedback { memo = receive_feedback(memo,feedback) }
+    let recalls = []
+    for command in input.commands {
+        assert command.namespace == memo.namespace, "foreign memory command"
+        if command.op == "PUT" { memo = store_fact(memo,command) } else {
+            if command.op == "FORGET" { memo = forget_key(memo,command.key) } else {
+                if command.op == "COMPACT" { memo = compact_key(memo,command.key) } else {
+                    assert command.op == "RECALL", "unknown memory operation"
+                    recalls = recalls + [recall(memo,command)]
+                }
+            }
+        }
+    }
+    let event = input.event
+    assert type(event.step) == "int" and event.step >= 0 and event.step <= input.max_calls, "step budget"
+    let action = "CALL_MODEL"
+    let vector = []
+    let estimate = 0
+    let review = public_review()
+    let decision_id = ""
+    let candidate = {"diff_text":"","touched_files":[]}
+    if input.mode == "LOCAL" {
+        assert event.kind == "BEGIN" or event.kind == "LOCAL_READY", "local transition event"
+        if event.kind == "BEGIN" { memo.round = memo.round + 1 }
+        let planned = plan_local(input,memo)
+        action = planned.action
+        review = planned.review
+        review.reason = planned.reason
+        candidate = planned.candidate
+        if event.kind == "LOCAL_READY" {
+            assert action == "RETAIN_LOCAL" and candidate == event.candidate, "local candidate changed before retention"
+            valid_hash(event.proposal_sha256)
+            vector = features(planned.proposal,input.task.statement)
+            let applicable = []
+            for sample in memo.samples { if sample.task == event.task_sha256 and sample.proposal == event.proposal_sha256 { applicable = applicable + [sample] } }
+            estimate = score(train(applicable),vector)
+            action = "SUBMIT_LOCAL"
+            let recorded_action = "SUBMIT"
+            if estimate < 0 {
+                action = "ABSTAIN"
+                recorded_action = "DECLINE"
+                review.reason = "EXACT_NEGATIVE_EVIDENCE"
+            }
+            decision_id = event.invocation_id + ":" + str(event.step)
+            memo = remember_decision(memo,event,vector,estimate,recorded_action,review)
+        }
+        check_memory(memo,input.namespace)
+        return {"schema":"syn-agent.transition-result/v2","action":action,"features":vector,"score":estimate,"memory":memo,"recalls":recalls,"review":review,"decision_id":decision_id,"candidate":candidate}
+    }
+    if event.kind == "PROPOSAL" {
+        vector = features(event.proposal,event.public_task)
+        valid_vector(vector)
+        review = select_review(memo,event,vector,input.procedures,input.explore_every)
+        // Preserve the exact negative-evidence guard independently of learned
+        // procedure ranking. Selection cannot approve a known failed repeat.
+        let applicable = []
+        for sample in memo.samples {
+            if sample.task == event.task_sha256 and sample.proposal == event.proposal_sha256 { applicable = applicable + [sample] }
+        }
+        estimate = score(train(applicable),vector)
+        action = review.action
+        if estimate < 0 and action == "SUBMIT" {
+            action = "CALL_MODEL"
+            review.reason = "EXACT_NEGATIVE_EVIDENCE"
+        }
+        let recorded_action = "DECLINE"
+        if action == "SUBMIT" { recorded_action = "SUBMIT" }
+        decision_id = event.invocation_id + ":" + str(event.step)
+        memo = remember_decision(memo,event,vector,estimate,recorded_action,review)
+    } else {
+        assert event.kind == "BEGIN" or event.kind == "INVALID" or event.kind == "EMPTY", "event kind"
+        if event.kind == "BEGIN" { memo.round = memo.round + 1 }
+        if event.kind == "EMPTY" { action = "ABSTAIN" }
+    }
+    if action == "CALL_MODEL" and event.step >= input.max_calls { action = "ABSTAIN" }
+    check_memory(memo,input.namespace)
+    return {"schema":"syn-agent.transition-result/v2","action":action,"features":vector, "score":estimate,"memory":memo,"recalls":recalls,"review":review,"decision_id":decision_id}
+}
+print(transition(agent_input))

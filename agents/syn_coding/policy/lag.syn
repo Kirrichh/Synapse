@@ -1,0 +1,175 @@
+// Infer a linear functional of recent history. The last coordinate
+// collects the entire older prefix. It is not assumed to be zero.
+fn lag_features(xs) {
+    let v = []
+    for j in range(7) {
+        let x = 0
+        if j < len(xs) { x = xs[len(xs)-1-j] }
+        v = v + [x]
+    }
+    let tail = 0
+    for i in range(len(xs)) {
+        if i+7 < len(xs) { tail = tail + xs[i] }
+    }
+    return v + [tail]
+}
+// Compile coefficients into changes in contribution as a value ages.
+// Nonzero differences become delayed updates in a streaming loop.
+fn lag_changes(weights) {
+    let terms = []
+    let prior = 0
+    for i in range(8) {
+        let change = weights[i]-prior
+        if change != 0 { terms = terms + [[i,change]] }
+        prior = weights[i]
+    }
+    return terms
+}
+fn validate_changes(stage) {
+    assert len(stage) == 2 and type(stage.terms) == "list" and len(stage.terms) <= 8, "lag shape"
+    let last = -1
+    let weight = 0
+    for term in stage.terms {
+        assert type(term) == "list" and len(term) == 2, "lag pair"
+        assert type(term[0]) == "int" and term[0] > last and term[0] < 8, "lag index"
+        assert type(term[1]) == "int" and term[1] != 0 and term[1] >= -16 and term[1] <= 16, "lag update"
+        weight = weight + term[1]
+        assert weight >= -8 and weight <= 8, "lag weight"
+        last = term[0]
+    }
+    assert last > 0, "missing delayed change"
+    return true
+}
+fn lag_question(rows, xs, seed, phase, rank) {
+    let reason = "NEED_EXPERIMENT"
+    if len(rows) >= 20 { reason = "EXAMPLE_LIMIT" }
+    return {"reason":reason,"observations":[{"kind":"lag_experiment","phase":phase,"rank":rank,"a":xs,"b":seed}]}
+}
+fn lag_failure(reason) { return {"reason":reason,"observations":[]} }
+fn lag_trace(terms, op, xs, seed) {
+    let states = []
+    let acc = seed
+    for i in range(len(xs)) {
+        for term in terms {
+            if i >= term[0] {
+                acc = acc + term[1]*list_value(op,xs[i-term[0]])
+            }
+        }
+        states = states + [acc]
+    }
+    return states
+}
+fn lag_infer(rows, baseline) {
+    // Reserve a longer, mixed-sign input. Its label never enters the fit.
+    let challenge = [2,-1,3,1,-2,1,-1,2,-3,1,1,-1]
+    let checked = false
+    let basis = []
+    let labels = []
+    let joint = []
+    for row in rows {
+        if row[0] == challenge and row[1] == 2 {
+            checked = true
+        } else {
+            let v = lag_features(row[0])
+            let y = row[2]-row[1]
+            joint = joint + [v+[y]]
+            if len(basis) < 8 and matrix_rank(basis+[v]) > len(basis) {
+                basis = basis + [v]
+                labels = labels + [y]
+            }
+        }
+    }
+    if matrix_rank(joint) > len(basis) { return lag_failure("NO_LIST_FIT") }
+    if len(basis) < 8 {
+        // Oldest first. A unit impulse contributes exactly one coefficient.
+        for j in range(8) {
+            let xs = [1]
+            for i in range(7-j) { xs = xs + [0] }
+            if matrix_rank(basis+[lag_features(xs)]) > len(basis) {
+                return lag_question(rows,xs,0,"identify",len(basis))
+            }
+        }
+    }
+    let weights = []
+    for fraction in solve_exact(basis,labels) {
+        if fraction[1] != 1 or fraction[0] < -8 or fraction[0] > 8 { return lag_failure("NO_LIST_FIT") }
+        weights = weights + [fraction[0]]
+    }
+    let terms = lag_changes(weights)
+    for row in rows {
+        let predicted = row[1]+dot(weights,lag_features(row[0]))
+        if predicted != row[2] { return lag_failure("LAG_COUNTEREXAMPLE") }
+        let trace = lag_trace(terms,"raw",row[0],row[1])
+        if len(trace) > 0 { assert trace[len(trace)-1] == predicted, "lag compilation mismatch" }
+    }
+    if not checked { return lag_question(rows,challenge,2,"validate",8) }
+    if len(terms) == 0 or (len(terms) == 1 and terms[0][0] == 0) {
+        if has(baseline,"program") { return baseline }
+        return lag_failure("NO_LIST_FIT")
+    }
+    let stage = {"schema":"list.delta/v1","terms":terms}
+    validate_changes(stage)
+    let obs = {"kind":"lag_synthesis","weights":weights,"terms":terms,"rank":len(basis)}
+    return {"reason":"LOCAL_LAG_SYNTHESIS","observations":[obs],"list_stage":stage,"lag":terms,"op":"raw"}
+}
+// Use a verified update on every prefix, optionally after squaring.
+// No stored source, raw observations or generated instructions are executed.
+fn lag_transfer(rows, memo, target) {
+    let blocked = []
+    for s in memo.samples {
+        if has(s,"list_stage") and s.label < 0 { blocked = blocked + [s.list_stage] }
+    }
+    let fits = []
+    let seen = []
+    for s in memo.samples {
+        if has(s,"list_stage") and s.list_stage.schema == "list.delta/v1" {
+            if s.task != target and live_lesson(s,memo) and not has(blocked,s.list_stage) and not has(seen,s.list_stage) {
+                seen = seen + [s.list_stage]
+                for op in ["raw","square"] {
+                    if lag_matches(s.list_stage.terms,op,rows) {
+                        fits = fits + [{"stage":s.list_stage,"op":op,"source":s.source,"task":s.task}]
+                    }
+                }
+            }
+        }
+    }
+    if len(fits) == 0 { return lag_failure("NO_VERIFIED_LAG_MATCH") }
+    // A unit impulse exposes the whole weight vector. A negative impulse
+    // separates the raw and squared inputs, even for opposite weights.
+    for sign in [1,-1] {
+        let xs = [sign,0,0,0,0,0,0,0,0,0]
+        let answered = false
+        for row in rows { if row[0] == xs and row[1] == 0 { answered = true } }
+        if not answered { return lag_question(rows,xs,0,"transfer",8) }
+    }
+    if len(fits) != 1 { return lag_failure("AMBIGUOUS_LAG_TRANSFER") }
+    let chosen = fits[0]
+    let obs = {"kind":"lag_transfer","terms":chosen.stage.terms,"transform":chosen.op,"evidence_refs":[chosen.source]}
+    return {"reason":"LOCAL_LAG_TRANSFER","observations":[obs],"keys":[chosen.task],"lag":chosen.stage.terms,"op":chosen.op}
+}
+fn lag_matches(terms, op, rows) {
+    for row in rows {
+        if lag_trace(terms,op,row[0],row[1]) != row[2] { return false }
+    }
+    return true
+}
+fn lag_body(terms, op, scan, lf) {
+    let code = "    if type(a) is not list or type(b) is not int:" + lf + "        raise ValueError" + lf
+    if scan { code = code + "    result = []" + lf }
+    code = code + "    acc = b" + lf + "    i = 0" + lf
+    code = code + "    for x in a:" + lf + "        if type(x) is not int:" + lf + "            raise ValueError" + lf
+    for term in terms {
+        let expr = "x"
+        let pad = "        "
+        if term[0] > 0 {
+            code = code + pad + "if i >= " + str(term[0]) + ":" + lf
+            pad = pad + "    "
+            expr = "a[i - " + str(term[0]) + "]"
+        }
+        if op == "square" { expr = "(" + expr + " * " + expr + ")" }
+        code = code + pad + "acc = acc + (" + str(term[1]) + ") * " + expr + lf
+    }
+    code = code + "        i = i + 1" + lf
+    if scan { return code + "        result.append(acc)" + lf + "    return result" + lf }
+    return code + "    return acc" + lf
+}

@@ -1,0 +1,190 @@
+fn store_fact(memo, command) {
+    assert type(command.key) == "str" and len(command.key) > 0 and len(command.key) <= 128, "fact key"
+    assert type(command.value) == "str" and len(command.value) <= 1024, "fact value"
+    assert type(command.id) == "str" and len(command.id) > 0 and len(command.id) <= 128, "fact identity"
+    valid_hash(command.source)
+    assert not has(memo.forgotten,command.key), "forgotten key needs a new namespace"
+    let already = false
+    for fact in memo.facts {
+        if fact.id == command.id {
+            assert fact.key == command.key and fact.value == command.value and fact.source == command.source and fact.replaces == command.replaces, "identity reused with different fact"
+            already = true
+        }
+    }
+    if already { return memo }
+    // A compacted sample still votes under this ID. Its deleted content
+    // cannot be checked for equality, even if the caller repeats the key.
+    for sample in memo.samples {
+        assert sample.fact_id != command.id, "retired training identity"
+    }
+    assert len(memo.facts) < 128, "fact capacity; explicit forgetting required"
+    if command.replaces != "" {
+        let found = false
+        for fact in memo.facts {
+            if fact.id == command.replaces and fact.key == command.key { found = true }
+        }
+        assert found, "correction requires its predecessor"
+    }
+    memo.clock = memo.clock + 1
+    memo.facts = memo.facts + [{"id":command.id,"key":command.key,"value":command.value, "source":command.source,"replaces":command.replaces,"tick":memo.clock,"visibility":"LOCAL_ONLY"}]
+    return memo
+}
+fn depends_on(record, key) {
+    if record.task == key or record.fact_key == key { return true }
+    if has(record,"rule") {
+        if recurrence_key(record.rule) == key { return true }
+    }
+    if has(record,"basis_keys") { return has(record.basis_keys,key) }
+    return false
+}
+fn forget_key(memo, key) {
+    assert type(key) == "str" and len(key) > 0 and len(key) <= 128, "forget key"
+    if not has(memo.forgotten,key) {
+        assert len(memo.forgotten) < 128, "tombstone capacity"
+        memo.forgotten = memo.forgotten + [key]
+    }
+    let retained = []
+    for fact in memo.facts { if fact.key != key { retained = retained + [fact] } }
+    memo.facts = retained
+    let episodes = []
+    for episode in memo.episodes { if not depends_on(episode,key) { episodes = episodes + [episode] } }
+    memo.episodes = episodes
+    let samples = []
+    for sample in memo.samples { if not depends_on(sample,key) { samples = samples + [sample] } }
+    if len(samples) != len(memo.samples) {
+        memo.weights = train(samples)
+        memo.policy_weights = policy_weights(samples)
+    }
+    memo.samples = samples
+    let traces = []
+    for trace in memo.traces { if trace.key != key { traces = traces + [trace] } }
+    memo.traces = traces
+    memo.clock = memo.clock + 1
+    return memo
+}
+fn retain_effect(memo, key, success, failure, unverified) {
+    for trace in memo.traces {
+        if trace.key == key {
+            trace.verified_success = trace.verified_success or success
+            trace.verified_failure = trace.verified_failure or failure
+            trace.unverified = trace.unverified or unverified
+            trace.hint = effect_hint(trace.verified_success,trace.verified_failure,trace.unverified)
+            trace.tick = memo.clock
+            return memo
+        }
+    }
+    assert len(memo.traces) < 128, "effect trace capacity"
+    memo.traces = memo.traces + [{"schema":"syn-agent.effect-trace/v1","key":key,"verified_success":success,"verified_failure":failure,"unverified":unverified,"hint":effect_hint(success,failure,unverified),"tick":memo.clock,"details_retained":false,"execution_authority":false}]
+    return memo
+}
+fn compact_key(memo, key) {
+    assert type(key) == "str" and len(key) > 0 and len(key) <= 128, "compact key"
+    assert not has(memo.forgotten,key), "erased key cannot produce a reminder"
+    let retained = []
+    let episodes = []
+    let success = false
+    let failure = false
+    let unverified = false
+    let removed = false
+    for fact in memo.facts {
+        if fact.key == key {
+            removed = true
+            unverified = true
+        } else { retained = retained + [fact] }
+    }
+    for episode in memo.episodes {
+        if depends_on(episode,key) {
+            removed = true
+            if episode.outcome == "VERIFIED_SUCCESS" { success = true }
+            if episode.outcome == "VERIFIED_FAILURE" { failure = true }
+            if episode.outcome == "PROPOSED" { unverified = true }
+        } else { episodes = episodes + [episode] }
+    }
+    if not removed { return memo }
+    // Samples already contain only bounded features, labels and evidence hashes.
+    // Compaction keeps those lessons and weights; it deletes no training basis.
+    for sample in memo.samples {
+        if depends_on(sample,key) {
+            if sample.label == 1 { success = true } else { failure = true }
+        }
+    }
+    memo.clock = memo.clock + 1
+    memo = retain_effect(memo,key,success,failure,unverified)
+    memo.facts = retained
+    memo.episodes = episodes
+    return memo
+}
+fn current_facts(memo, as_of) {
+    let visible = []
+    for fact in memo.facts {
+        if fact.tick <= as_of and not has(memo.forgotten,fact.key) {
+            let replaced = false
+            for later in memo.facts {
+                if later.tick <= as_of and later.replaces == fact.id { replaced = true }
+            }
+            if not replaced { visible = visible + [fact] }
+        }
+    }
+    return visible
+}
+fn recall(memo, query) {
+    assert type(query.key) == "str" and len(query.key) <= 128 and type(query.text) == "str" and len(query.text) <= 8192, "query shape"
+    assert type(query.as_of) == "int" and query.as_of >= 0, "query time"
+    assert type(query.limit) == "int" and query.limit >= 1 and query.limit <= 8, "retrieval budget"
+    let as_of = query.as_of
+    if as_of == 0 { as_of = memo.clock }
+    assert as_of <= memo.clock, "future query"
+    let visible = current_facts(memo,as_of)
+    let reminders = []
+    for trace in memo.traces {
+        if query.key == trace.key and trace.tick <= as_of { reminders = reminders + [trace] }
+    }
+    let candidates = []
+    let conflict = false
+    let query_terms = []
+    if query.key == "" { query_terms = terms(query.text) }
+    for fact in visible {
+        let rank = 0
+        if query.key != "" {
+            if fact.key == query.key { rank = 1000 }
+        } else {
+            rank = overlap(query_terms,terms(fact.key + " " + fact.value))
+        }
+        if rank > 0 {
+            for other in visible {
+                if other.key == fact.key and other.value != fact.value { conflict = true }
+            }
+            candidates = candidates + [{"rank":rank,"record":fact}]
+        }
+    }
+    if conflict { return {"status":"CONFLICT","records":[],"as_of":as_of,"reminders":reminders} }
+    let chosen = []
+    let selected_ids = []
+    for position in range(query.limit) {
+        let best_rank = -1
+        let best_tick = -1
+        let best_id = ""
+        let best = {}
+        for candidate in candidates {
+            let fact = candidate.record
+            if not has(selected_ids,fact.id) {
+                if candidate.rank > best_rank or (candidate.rank == best_rank and fact.tick > best_tick) or (candidate.rank == best_rank and fact.tick == best_tick and fact.id < best_id) {
+                    best = fact
+                    best_rank = candidate.rank
+                    best_tick = fact.tick
+                    best_id = fact.id
+                }
+            }
+        }
+        if best_rank >= 0 {
+            chosen = chosen + [best]
+            selected_ids = selected_ids + [best_id]
+        }
+    }
+    let status = "FOUND"
+    if len(chosen) == 0 {
+        status = "UNKNOWN"
+        if len(reminders) > 0 { status = "REMINDER" }
+    }
+    return {"status":status,"records":chosen,"as_of":as_of,"reminders":reminders}
+}

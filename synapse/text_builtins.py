@@ -8,8 +8,10 @@ def split(text: str, separator: str) -> list[str]:
     return list(text) if separator == "" else str.split(text, separator)
 
 
-def join(separator: str, items: list[str]) -> str:
-    if not isinstance(items, list):
+def join(separator: str | list[str], items: list[str] | str) -> str:
+    if isinstance(separator, list) and isinstance(items, str):
+        separator, items = items, separator
+    if not isinstance(separator, str) or not isinstance(items, list):
         raise TypeError("join expects a list of strings")
     return str.join(separator, items)
 

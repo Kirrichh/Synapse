@@ -11,6 +11,8 @@ from synapse.golden_replay import record_source, replay_mock_artifact
 
 
 @pytest.mark.parametrize("expression, expected", [
+    ('join(["a","b"], "/")', "a/b"),
+    ('join([], "")', ""),
     ('join("/", split("a,,b", ","))', "a//b"),
     ('join("|", split("aß", ""))', "a|ß"),
     ('find("abc", "z")', "-1"),
@@ -46,6 +48,7 @@ def test_text(expression, expected):
     ('extract_choice("totally", ["a"])', "none"),
     ('substring("xx", true)', "integer"),
     ('split("a", 1)', "strings"),
+    ('join(["a"], ["b"])', "list"),
     ('join("a", "b")', "list"),
 ])
 def test_refusals(expr, error):

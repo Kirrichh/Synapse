@@ -1,0 +1,11 @@
+// The two longer signals test extrapolation only after identification.
+fn stress_check() { return [2,0,-1,-2,1,1,-1,0,2,-1,1,0,-2,1,2,0,-1] }
+fn validate_stress(lesson,terms) {
+    for row in lesson.rows {
+        if row[0] == stress_check() and row[1] == -2 {
+            if not feature_consistent(terms,[row],lesson.scan) { return lag_failure("FEATURE_COUNTEREXAMPLE") }
+            return {"reason":""}
+        }
+    }
+    return feature_question(lesson.rows,{"kind":"feature_experiment","phase":"validate","a":stress_check(),"b":-2})
+}

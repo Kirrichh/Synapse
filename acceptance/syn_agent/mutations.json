@@ -393,6 +393,106 @@
       "failure": [
         "missing verdict broke the next decision"
       ]
+    },
+    {
+      "id": "v15-identity",
+      "path": "agent.syn",
+      "before": "assert sample.fact_id != command.id, \"retired training identity\"",
+      "after": "assert true, \"retired training identity\"",
+      "case": "acceptance/syn_agent/test_compact_identity.py::test_compacted_training_reserves_identity",
+      "failure": [
+        "DID NOT RAISE"
+      ]
+    },
+    {
+      "id": "v15-inventory",
+      "path": "agent.syn",
+      "before": "size = size + len(group)",
+      "after": "size = size + 1",
+      "case": "acceptance/syn_agent/test_expanding_design.py::test_cost_switch_and_coverage",
+      "failure": [
+        "opening inventory"
+      ]
+    },
+    {
+      "id": "v15-network",
+      "path": "agent.syn",
+      "before": "weights = vadd(weights,scale(x,step))",
+      "after": "weights = vadd(weights,scale(x,0))",
+      "case": "acceptance/syn_agent/test_expanding_design.py::test_cost_switch_and_coverage",
+      "failure": [
+        "inactive neural proposal"
+      ]
+    },
+    {
+      "id": "v15-coverage",
+      "path": "agent.syn",
+      "before": "\"outside\":pool.size-local.count",
+      "after": "\"outside\":0",
+      "case": "acceptance/syn_agent/test_expanding_design.py::test_cost_switch_and_coverage",
+      "failure": [
+        "opening inventory"
+      ]
+    },
+    {
+      "id": "v15-budget",
+      "path": "agent.syn",
+      "before": "room >= 2 and lesson.strategy",
+      "after": "room >= 1 and lesson.strategy",
+      "case": "acceptance/syn_agent/test_expanding_design.py::test_contingent_lookahead",
+      "failure": [
+        "overbooked the second question"
+      ]
+    },
+    {
+      "id": "v15-horizon",
+      "path": "agent.syn",
+      "before": "score = future + score",
+      "after": "score = score + future",
+      "case": "acceptance/syn_agent/test_expanding_design.py::test_contingent_lookahead",
+      "failure": [
+        "wrong continuation"
+      ]
+    },
+    {
+      "id": "v15-expansion",
+      "path": "agent.syn",
+      "before": "local.count == 0 and not expand",
+      "after": "local.count == 0",
+      "case": "acceptance/syn_agent/test_feature_composition.py::test_expand_only_after_failure",
+      "failure": [
+        "lost expansion"
+      ]
+    },
+    {
+      "id": "v15-provenance",
+      "path": "agent.syn",
+      "before": "and c.schema == family_version(c.terms,a,b)",
+      "after": "and true",
+      "case": "acceptance/syn_agent/test_feature_composition.py::test_corrupt_origin_is_refused[schema-list.composition/v1]",
+      "failure": [
+        "DID NOT RAISE"
+      ]
+    },
+    {
+      "id": "v15-negative",
+      "path": "agent.syn",
+      "before": "if s.composition.terms == terms { return true }",
+      "after": "if s.composition.terms == terms { return false }",
+      "case": "acceptance/syn_agent/test_feature_composition.py::test_verified_prefix_only",
+      "failure": [
+        "RETAIN_LOCAL"
+      ]
+    },
+    {
+      "id": "v15-stress",
+      "path": "agent.syn",
+      "before": "not feature_consistent(terms,[row],lesson.scan)",
+      "after": "false",
+      "case": "acceptance/syn_agent/test_feature_composition.py::test_both_controls_are_mandatory[17]",
+      "failure": [
+        "RETAIN_LOCAL"
+      ]
     }
   ]
 }

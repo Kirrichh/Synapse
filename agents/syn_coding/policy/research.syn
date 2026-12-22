@@ -1,57 +1,80 @@
 fn investigate(lesson,memo,target) {
     let labels = []
     let design = []
-    let held = []
-    let rows = []
+    let rows = working_rows(lesson)
+    let room = 18-len(rows)
+    if room < 0 { return lag_failure("EXAMPLE_LIMIT") }
     let space = feature_space()
-    let room = 18
-    for row in lesson.rows {
-        if row[0] == feature_check() and row[1] == 1 { held = [row] } else {
-            if row[0] != stress_check() or row[1] != -2 {
-                rows = rows + [row]
-                labels = labels + [row[2]-row[1]]
-                design = design + [feature_row(space,row[0])]
-                room = room-1
-            }
-        }
+    for row in rows {
+        labels = labels + [row[2]-row[1]]
+        design = design + [feature_row(space,row[0])]
     }
     let columns = transpose(design)
+    let basis = signed_basis(space,columns)
     let depth = 2
     let history = teachers(memo,target)
     let parents = []
-    let local = {"count":0,"first":[],"slot":-1}
+    let local = {"count":0,"first":[]}
+    let hybrid = lesson.strategy == "adaptive" or lesson.strategy == "expanding"
     let expand = lesson.strategy == "expanding"
     if has(["composed","adaptive","expanding"],lesson.strategy) {
         depth = 3
         parents = anchors(history)
         if len(parents) == 0 { return lag_failure("NO_SHARED_ABSTRACTION") }
-        local = local_family(space,columns,labels,parents,lesson.strategy != "composed")
+        let programs = []
+        if hybrid {
+            programs = operation_programs(memo,target,parents,history)
+            basis = guide_operations(basis,programs,labels)
+        }
+        local = local_family(basis,labels,parents,hybrid)
+        local.guide.training_programs = len(programs)
         if local.count == 0 and not expand { return lag_failure("NO_COMPOSITION_FIT") }
     }
-    let pool = inventory(space,columns,labels,depth)
+    let pool = inventory(basis,labels,depth,expand and local.count == 0)
     if pool.size == 0 { return lag_failure("NO_GLOBAL_FIT") }
     if depth == 2 { local.count = pool.size }
     let coverage = {"survivors":pool.size,"local":local.count,"outside":pool.size-local.count,"horizon":0}
+    let contrast = []
+    if hybrid {
+        let inherited = local.count
+        if local.count > 0 and pool.size > local.count {
+            let scope = inherited_scope(pool,local.plans)
+            inherited = scope.count
+            contrast = scope.rival
+        }
+        assert inherited >= local.count and inherited <= pool.size, "invalid inherited coverage"
+        local.guide.inherited = inherited
+        local.guide.beyond = pool.size-inherited
+    }
     let choices = witnesses(pool)
     let terms = choices[0]
+    if len(local.first) > 0 { terms = local.first }
+    if len(pool.proposal) > 0 { terms = pool.proposal }
+    if hybrid { local.guide.proposal = terms }
     if pool.size > 1 {
-        let rival = choices[1]
-        if len(local.first) > 0 {
-            terms = local.first
-            if terms == rival { rival = choices[0] }
+        let rival = choices[0]
+        if terms == rival { rival = choices[1] }
+        if len(contrast) > 0 { rival = contrast }
+        let question = design_question(lesson,pool,terms,rival,history,coverage,room)
+        if hybrid and question.reason == "NEED_EXPERIMENT" {
+            let obs = question.observations[0]
+            obs.synthesis = local.guide
         }
-        return design_question(lesson,pool,terms,rival,history,coverage,room)
+        return question
     }
+    assert terms == choices[0], "proposal disagrees with unique global fit"
     if depth == 3 and len(terms) != 3 { return lag_failure("SIMPLER_FEATURE") }
     if quarantined(memo,terms) { return lag_failure("FEATURE_QUARANTINED") }
     assert feature_consistent(terms,rows,false), "inventory disagreement"
-    if len(held) == 0 {
-        return feature_question(lesson.rows,{"kind":"feature_experiment","phase":"validate","a":feature_check(),"b":1,"coverage":coverage})
+    let validation_result = validate_controls(lesson,terms,true)
+    if validation_result.reason == "NEED_EXPERIMENT" {
+        let pending = validation_result.observations[0]
+        pending.coverage = coverage
+        if hybrid { pending.synthesis = local.guide }
     }
-    if not feature_consistent(terms,held,false) { return lag_failure("FEATURE_COUNTEREXAMPLE") }
-    let stress = validate_stress(lesson,terms)
-    if stress.reason != "" { return stress }
+    if validation_result.reason != "" { return validation_result }
     let obs = {"kind":"feature_synthesis","terms":terms,"coverage":coverage}
+    if hybrid { obs.synthesis = local.guide }
     let result = {"reason":"LOCAL_FEATURE_SYNTHESIS","observations":[obs],"features":terms}
     if depth == 2 {
         result.list_stage = {"schema":"list.feature/v1","terms":terms}

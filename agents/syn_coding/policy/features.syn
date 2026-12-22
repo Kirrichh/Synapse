@@ -121,16 +121,22 @@ fn feature_question(rows,obs) {
     if len(rows) >= 20 { return lag_failure("EXAMPLE_LIMIT") }
     return {"reason":"NEED_EXPERIMENT","observations":[obs]}
 }
-fn feature_separate(rows,first,second,scan) {
-    // These short signals at three offsets span the feature space.
+fn signals() {
+    let result = []
     for prefix in [[],[0],[0,0]] {
         for suffix in [[1],[-1],[2],[1,1],[1,-1],[1,0,1],[1,0,-1],[1,-1,1],[1,2,-1],[-2,1,1]] {
-            let xs = prefix + suffix
-            let x = feature_trace(first,xs,0,scan)
-            let y = feature_trace(second,xs,0,scan)
-            if x != y {
-                return feature_question(rows,{"kind":"feature_experiment","phase":"separate","a":xs,"b":0,"first":first,"first_value":x,"second":second,"second_value":y})
-            }
+            result = result + [prefix+suffix]
+        }
+    }
+    return result
+}
+fn feature_separate(rows,first,second,scan) {
+    // These short signals at three offsets span the feature space.
+    for xs in signals() {
+        let x = feature_trace(first,xs,0,scan)
+        let y = feature_trace(second,xs,0,scan)
+        if x != y {
+            return feature_question(rows,{"kind":"feature_experiment","phase":"separate","a":xs,"b":0,"first":first,"first_value":x,"second":second,"second_value":y})
         }
     }
     return lag_failure("UNSEPARATED_FEATURES")

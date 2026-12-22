@@ -95,6 +95,7 @@ fn check_memory(memo, namespace) {
         assert sample.id == sample.source, "training evidence identity"
         assert not has(memo.forgotten,sample.task), "forgotten training restored"
         check_selection(sample,memo.forgotten)
+        check_program_evidence(memo,sample)
     }
     for row in memo.episodes + memo.samples {
         if has(row,"composition") { composition_origin(row,memo) }

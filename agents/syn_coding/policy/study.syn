@@ -1,6 +1,9 @@
 // A lesson is scoped source data, not executable instructions or evidence.
 // Supported lessons constrain a small, terminating two-register search.
 fn study_number(token) {
+    return bounded_study_number(token,256)
+}
+fn bounded_study_number(token,bound) {
     if len(token) == 0 or len(token) > 4 { return {"ok":false,"value":0} }
     let negative = false
     let at = 0
@@ -20,7 +23,7 @@ fn study_number(token) {
         }
         at = at + 1
     }
-    if token == "-" or value > 256 { return {"ok":false,"value":0} }
+    if token == "-" or value > bound { return {"ok":false,"value":0} }
     if negative { value = -value }
     return {"ok":true,"value":value}
 }

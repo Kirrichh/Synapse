@@ -37,6 +37,33 @@ fn is_feature(s) {
     if not has(s,"list_stage") { return false }
     return s.list_stage.schema == "list.feature/v1"
 }
+// A schema-valid replacement can still change a learned formula. Cross-check
+// the two retained records before either can influence research. Compaction
+// may remove an episode but leaves a trace that bars reuse of its basis.
+fn check_program_evidence(memo,sample) {
+    if not is_feature(sample) and not has(sample,"composition") { return true }
+    let found = false
+    for ep in memo.episodes {
+        if ep.source == sample.source {
+            assert not found and ep.decision == "SUBMIT", "ambiguous program evidence"
+            assert ep.task == sample.task and ep.proposal == sample.proposal, "unbound program evidence"
+            let expected = "VERIFIED_SUCCESS"
+            if sample.label < 0 { expected = "VERIFIED_FAILURE" }
+            assert ep.outcome == expected, "contradictory program outcome"
+            if is_feature(sample) {
+                assert is_feature(ep) and ep.list_stage == sample.list_stage, "changed feature evidence"
+            } else {
+                assert ep.composition == sample.composition and ep.basis_keys == sample.basis_keys, "changed composition evidence"
+            }
+            found = true
+        }
+    }
+    if found { return true }
+    for trace in memo.traces {
+        if depends_on(sample,trace.key) { return true }
+    }
+    assert false, "missing program episode"
+}
 fn composition_origin(row,memo) {
     let c = row.composition
     let parents = []
@@ -62,22 +89,25 @@ fn quarantined(memo,terms) {
     }
     return false
 }
+fn reusable_composition(s,memo,target) {
+    if not has(s,"composition") { return false }
+    if s.task == target or has(s.basis_keys,target) or not live_lesson(s,memo) { return false }
+    if quarantined(memo,s.composition.terms) { return false }
+    for parent in composition_origin(s,memo) {
+        if not live_lesson(parent,memo) or quarantined(memo,parent.list_stage.terms) { return false }
+    }
+    return true
+}
 fn verified_compositions(memo,target,rows) {
     let matches = []
     for s in memo.samples {
-        if has(s,"composition") and s.task != target and live_lesson(s,memo) {
+        if reusable_composition(s,memo,target) {
             let c = s.composition
-            let usable = not has(s.basis_keys,target) and not quarantined(memo,c.terms)
-            for parent in composition_origin(s,memo) {
-                if not live_lesson(parent,memo) or quarantined(memo,parent.list_stage.terms) { usable = false }
-            }
-            if usable and feature_consistent(c.terms,rows,true) {
-                let fresh = true
-                if len(matches) > 0 { fresh = matches[0].terms != c.terms }
-                if fresh {
-                    matches = matches + [{"terms":c.terms,"source":s.source,"task":s.task,"keys":s.basis_keys,"parents":c.parents}]
-                    if len(matches) == 2 { return matches }
-                }
+            let fresh = true
+            if len(matches) > 0 { fresh = matches[0].terms != c.terms }
+            if fresh and feature_consistent(c.terms,rows,true) {
+                matches = matches + [{"terms":c.terms,"source":s.source,"task":s.task,"keys":s.basis_keys,"parents":c.parents}]
+                if len(matches) == 2 { return matches }
             }
         }
     }
@@ -101,4 +131,22 @@ fn anchors(rows) {
         }
     }
     return []
+}
+// Rebuild the training set at each transition. A submitted proposal
+// cannot teach itself. Negative, erased and compacted sources do not vote.
+fn operation_programs(memo,target,parents,history) {
+    let programs = [parents[0].list_stage.terms,parents[1].list_stage.terms]
+    for s in memo.samples {
+        if reusable_composition(s,memo,target) {
+            let terms = s.composition.terms
+            if not has(programs,terms) { programs = programs + [terms] }
+            if len(programs) == 8 { return programs }
+        }
+    }
+    for row in history {
+        let terms = row.list_stage.terms
+        if not has(programs,terms) { programs = programs + [terms] }
+        if len(programs) == 8 { return programs }
+    }
+    return programs
 }

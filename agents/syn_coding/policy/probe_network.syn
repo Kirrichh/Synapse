@@ -35,5 +35,109 @@ fn probe_network(rows,probes) {
     }
     scores = []
     for x in data { scores = scores + [dot(weights,x)] }
-    return {"active":true,"scores":scores}
+    return {"active":true,"scores":scores,"capacity":64*len(hidden)}
+}
+
+// Score joint (descriptor, coefficient) actions. Only working columns and
+// live programs enter this model. A score has no standing as evidence.
+// Quantize 8 * dot(v,y) / (||v||^2 + ||y||^2) toward zero. The
+// four thresholds preserve sign and scale without float rounding.
+fn scaled_alignment(projection,total) {
+    if total == 0 { return 0 }
+    let magnitude = 8*abs(projection)
+    let level = 0
+    for step in [1,2,3,4] {
+        if magnitude >= step*total { level = step }
+    }
+    if projection < 0 { return -level }
+    return level
+}
+fn operation_input(action,vector,target) {
+    let f = action[1]
+    let k = action[0]
+    let projection = dot(vector,target)
+    let squared_norm = dot(vector,vector)
+    // Quantized alignment and residual improvement, without division.
+    let direction = scaled_alignment(projection,squared_norm+dot(target,target))
+    let shape = [1,int(f[0] == 3),int(f[0] == 4),int(f[1] >= 0),int(f[0] == f[1])]
+    let transform = [int(f[2] == "abs"),int(f[2] == "neg"),int(f[3] > 1)]
+    let parameter = [int(k > 0),int(abs(k) == 2)]
+    let alignment = [direction,int(2*projection > squared_norm),int(squared_norm > 0 and 4*abs(squared_norm-projection) <= squared_norm),int(vector == target)]
+    return shape + transform + parameter + alignment
+}
+fn operation_hidden(net,x) {
+    let result = []
+    for row in net.hidden { result = result + [max(0,dot(row,x))] }
+    return result
+}
+fn rank_update(net,positive,negative) {
+    let good = operation_hidden(net,positive)
+    let bad = operation_hidden(net,negative)
+    let delta = vsub(good,bad)
+    if dot(net.output,delta) >= 8 { return net }
+    // Clipped integer subgradient of a pairwise hinge loss. Both layers
+    // use the old activations and output weights for the same update.
+    let next = []
+    for i in range(len(net.hidden)) {
+        let w = net.hidden[i]
+        let step = max(-1,min(1,net.output[i]))
+        if good[i] > 0 { w = vadd(w,scale(positive,step)) }
+        if bad[i] > 0 { w = vsub(w,scale(negative,step)) }
+        next = next + [clip(w,-12,12)]
+    }
+    net.hidden = next
+    net.output = clip(vadd(net.output,clip(delta,-1,1)),-12,12)
+    return net
+}
+fn operation_pairs(basis,programs) {
+    let pairs = []
+    for terms in programs {
+        // Re-evaluate the teacher on this design. Its label never comes
+        // from the current target, validation responses or a verifier.
+        let target = [0]*len(basis.vectors[1])
+        let ids = []
+        for term in terms {
+            let id = action_id(basis,term)
+            target = vadd(target,basis.vectors[id])
+            ids = ids + [id]
+        }
+        for id in ids {
+            let positive = operation_input(basis.atoms[id],basis.vectors[id],target)
+            // Mask the selected term as a second lesson. After subtracting
+            // all known siblings, the remaining label is its own vector.
+            let actual = basis.vectors[id]
+            let masked = operation_input(basis.atoms[id],actual,actual)
+            let start = basis.starts[id]
+            // Contrast the demonstrated term with other gains of the
+            // same descriptor and other descriptors at the same gain.
+            let alternatives = range(start,start+4)
+            let other = []
+            for offset in [1,9,17] {
+                other = other + [1+(id-1+4*offset)%(len(basis.atoms)-1)]
+            }
+            for j in alternatives+other {
+                if not has(ids,j) {
+                    let negative = operation_input(basis.atoms[j],basis.vectors[j],target)
+                    let distractor = operation_input(basis.atoms[j],basis.vectors[j],actual)
+                    if positive != negative { pairs = pairs + [[positive,negative]] }
+                    if masked != distractor { pairs = pairs + [[masked,distractor]] }
+                }
+            }
+        }
+    }
+    return pairs
+}
+fn operation_network(basis,programs) {
+    // Deterministic initialization. Four units initially gate on agreement,
+    // direction, sign and scale. The ranking updates train every input.
+    let hidden = [[1,0,0,0,0,0,0,0,0,0,0,1,1,0]]
+    hidden = hidden + [[0,0,0,0,0,0,0,0,0,0,1,0,0,1]]
+    hidden = hidden + [[0,0,0,0,0,0,0,0,1,0,0,0,0,0]]
+    hidden = hidden + [[0,0,0,0,0,0,0,0,0,1,0,0,0,0]]
+    let net = {"output":[1,1,1,-1],"hidden":hidden}
+    let pairs = operation_pairs(basis,programs)
+    for epoch in range(2) {
+        for pair in pairs { net = rank_update(net,pair[0],pair[1]) }
+    }
+    return net
 }

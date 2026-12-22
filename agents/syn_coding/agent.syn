@@ -189,6 +189,7 @@ fn check_memory(memo, namespace) {
         assert sample.id == sample.source, "training evidence identity"
         assert not has(memo.forgotten,sample.task), "forgotten training restored"
         check_selection(sample,memo.forgotten)
+        check_program_evidence(memo,sample)
     }
     for row in memo.episodes + memo.samples {
         if has(row,"composition") { composition_origin(row,memo) }
@@ -768,6 +769,9 @@ fn local_diff(path, original, rewritten, lf) {
 // A lesson is scoped source data, not executable instructions or evidence.
 // Supported lessons constrain a small, terminating two-register search.
 fn study_number(token) {
+    return bounded_study_number(token,256)
+}
+fn bounded_study_number(token,bound) {
     if len(token) == 0 or len(token) > 4 { return {"ok":false,"value":0} }
     let negative = false
     let at = 0
@@ -787,7 +791,7 @@ fn study_number(token) {
         }
         at = at + 1
     }
-    if token == "-" or value > 256 { return {"ok":false,"value":0} }
+    if token == "-" or value > bound { return {"ok":false,"value":0} }
     if negative { value = -value }
     return {"ok":true,"value":value}
 }
@@ -1947,14 +1951,14 @@ fn study_patch(material, name, body, lf, empty, review, reason) {
 // policy/list_lessons.syn
 // Signed list lessons have a fixed data-only syntax. Parse only the exact
 // source and statement pair. Nothing in a case becomes executable text.
-fn sequence_data(token, limit) {
+fn sequence_data(token, limit, bound) {
     if not starts_with(token,"[") or not ends_with(token,"]") { return {"ok":false} }
     if token == "[]" { return {"ok":true,"value":[]} }
     let parts = split(substring(token,1,len(token)-1),",")
     if len(parts) > limit { return {"ok":false} }
     let values = []
     for part in parts {
-        let n = study_number(part)
+        let n = bounded_study_number(part,bound)
         if not n.ok or str(n.value) != part { return {"ok":false} }
         values = values + [n.value]
     }
@@ -1999,17 +2003,22 @@ fn list_lesson(text, statement, path, lf) {
         let legacy = not discover and not scan
         if discover or scan or (limit == 12 and not infer and not recall) { limit = 16 }
         if strategy != "" or scan { limit = 17 }
-        let xs = sequence_data(fields[0],limit)
+        let xs = sequence_data(fields[0],limit,256)
         let seed = study_number(fields[1])
         if not xs.ok or not seed.ok or str(seed.value) != fields[1] { return bad }
         if len(xs.value) == 17 and (xs.value != stress_check() or seed.value != -2) { return bad }
         if legacy and len(xs.value) > 12 and (xs.value != feature_check() or seed.value != 1) { return bad }
+        if (strategy != "" or scan) and xs.value == feature_check() and seed.value != 1 { return bad }
+        // Only the fixed stress signal needs a wider label range. Its
+        // three largest absolute columns are 79, 57, 31 at gain two.
+        let label_bound = 256
+        if len(xs.value) == 17 { label_bound = 336 }
         let key = [xs.value,seed.value]
         if has(seen,key) { return bad }
         seen = seen + [key]
         let label = {}
-        if starts_with(fields[2],"[") { label = sequence_data(fields[2],limit) } else {
-            label = study_number(fields[2])
+        if starts_with(fields[2],"[") { label = sequence_data(fields[2],limit,label_bound) } else {
+            label = bounded_study_number(fields[2],label_bound)
             if str(label.value) != fields[2] { return bad }
         }
         if not label.ok { return bad }
@@ -2547,16 +2556,22 @@ fn feature_question(rows,obs) {
     if len(rows) >= 20 { return lag_failure("EXAMPLE_LIMIT") }
     return {"reason":"NEED_EXPERIMENT","observations":[obs]}
 }
-fn feature_separate(rows,first,second,scan) {
-    // These short signals at three offsets span the feature space.
+fn signals() {
+    let result = []
     for prefix in [[],[0],[0,0]] {
         for suffix in [[1],[-1],[2],[1,1],[1,-1],[1,0,1],[1,0,-1],[1,-1,1],[1,2,-1],[-2,1,1]] {
-            let xs = prefix + suffix
-            let x = feature_trace(first,xs,0,scan)
-            let y = feature_trace(second,xs,0,scan)
-            if x != y {
-                return feature_question(rows,{"kind":"feature_experiment","phase":"separate","a":xs,"b":0,"first":first,"first_value":x,"second":second,"second_value":y})
-            }
+            result = result + [prefix+suffix]
+        }
+    }
+    return result
+}
+fn feature_separate(rows,first,second,scan) {
+    // These short signals at three offsets span the feature space.
+    for xs in signals() {
+        let x = feature_trace(first,xs,0,scan)
+        let y = feature_trace(second,xs,0,scan)
+        if x != y {
+            return feature_question(rows,{"kind":"feature_experiment","phase":"separate","a":xs,"b":0,"first":first,"first_value":x,"second":second,"second_value":y})
         }
     }
     return lag_failure("UNSEPARATED_FEATURES")
@@ -2592,14 +2607,36 @@ fn feature_consistent(terms,rows,scan) {
 // policy/validation.syn
 // The two longer signals test extrapolation only after identification.
 fn stress_check() { return [2,0,-1,-2,1,1,-1,0,2,-1,1,0,-2,1,2,0,-1] }
-fn validate_stress(lesson,terms) {
+fn control_signal(row) {
+    if row[0] == feature_check() and row[1] == 1 { return 1 }
+    if row[0] == stress_check() and row[1] == -2 { return 2 }
+    return 0
+}
+fn working_rows(lesson) {
+    let rows = []
     for row in lesson.rows {
-        if row[0] == stress_check() and row[1] == -2 {
+        if control_signal(row) == 0 { rows = rows + [row] }
+    }
+    return rows
+}
+fn validate_controls(lesson,terms,require_stress) {
+    let missing = true
+    let need_stress = require_stress
+    for row in lesson.rows {
+        let signal = control_signal(row)
+        if signal > 0 {
             if not feature_consistent(terms,[row],lesson.scan) { return lag_failure("FEATURE_COUNTEREXAMPLE") }
-            return {"reason":""}
+            if signal == 1 { missing = false } else { need_stress = false }
         }
     }
-    return feature_question(lesson.rows,{"kind":"feature_experiment","phase":"validate","a":stress_check(),"b":-2})
+    if len(lesson.rows)+int(missing)+int(need_stress) > 20 { return lag_failure("EXAMPLE_LIMIT") }
+    if missing {
+        return feature_question(lesson.rows,{"kind":"feature_experiment","phase":"validate","a":feature_check(),"b":1})
+    }
+    if need_stress {
+        return feature_question(lesson.rows,{"kind":"feature_experiment","phase":"validate","a":stress_check(),"b":-2})
+    }
+    return {"reason":""}
 }
 
 // policy/provenance.syn
@@ -2642,6 +2679,33 @@ fn is_feature(s) {
     if not has(s,"list_stage") { return false }
     return s.list_stage.schema == "list.feature/v1"
 }
+// A schema-valid replacement can still change a learned formula. Cross-check
+// the two retained records before either can influence research. Compaction
+// may remove an episode but leaves a trace that bars reuse of its basis.
+fn check_program_evidence(memo,sample) {
+    if not is_feature(sample) and not has(sample,"composition") { return true }
+    let found = false
+    for ep in memo.episodes {
+        if ep.source == sample.source {
+            assert not found and ep.decision == "SUBMIT", "ambiguous program evidence"
+            assert ep.task == sample.task and ep.proposal == sample.proposal, "unbound program evidence"
+            let expected = "VERIFIED_SUCCESS"
+            if sample.label < 0 { expected = "VERIFIED_FAILURE" }
+            assert ep.outcome == expected, "contradictory program outcome"
+            if is_feature(sample) {
+                assert is_feature(ep) and ep.list_stage == sample.list_stage, "changed feature evidence"
+            } else {
+                assert ep.composition == sample.composition and ep.basis_keys == sample.basis_keys, "changed composition evidence"
+            }
+            found = true
+        }
+    }
+    if found { return true }
+    for trace in memo.traces {
+        if depends_on(sample,trace.key) { return true }
+    }
+    assert false, "missing program episode"
+}
 fn composition_origin(row,memo) {
     let c = row.composition
     let parents = []
@@ -2667,22 +2731,25 @@ fn quarantined(memo,terms) {
     }
     return false
 }
+fn reusable_composition(s,memo,target) {
+    if not has(s,"composition") { return false }
+    if s.task == target or has(s.basis_keys,target) or not live_lesson(s,memo) { return false }
+    if quarantined(memo,s.composition.terms) { return false }
+    for parent in composition_origin(s,memo) {
+        if not live_lesson(parent,memo) or quarantined(memo,parent.list_stage.terms) { return false }
+    }
+    return true
+}
 fn verified_compositions(memo,target,rows) {
     let matches = []
     for s in memo.samples {
-        if has(s,"composition") and s.task != target and live_lesson(s,memo) {
+        if reusable_composition(s,memo,target) {
             let c = s.composition
-            let usable = not has(s.basis_keys,target) and not quarantined(memo,c.terms)
-            for parent in composition_origin(s,memo) {
-                if not live_lesson(parent,memo) or quarantined(memo,parent.list_stage.terms) { usable = false }
-            }
-            if usable and feature_consistent(c.terms,rows,true) {
-                let fresh = true
-                if len(matches) > 0 { fresh = matches[0].terms != c.terms }
-                if fresh {
-                    matches = matches + [{"terms":c.terms,"source":s.source,"task":s.task,"keys":s.basis_keys,"parents":c.parents}]
-                    if len(matches) == 2 { return matches }
-                }
+            let fresh = true
+            if len(matches) > 0 { fresh = matches[0].terms != c.terms }
+            if fresh and feature_consistent(c.terms,rows,true) {
+                matches = matches + [{"terms":c.terms,"source":s.source,"task":s.task,"keys":s.basis_keys,"parents":c.parents}]
+                if len(matches) == 2 { return matches }
             }
         }
     }
@@ -2707,55 +2774,106 @@ fn anchors(rows) {
     }
     return []
 }
+// Rebuild the training set at each transition. A submitted proposal
+// cannot teach itself. Negative, erased and compacted sources do not vote.
+fn operation_programs(memo,target,parents,history) {
+    let programs = [parents[0].list_stage.terms,parents[1].list_stage.terms]
+    for s in memo.samples {
+        if reusable_composition(s,memo,target) {
+            let terms = s.composition.terms
+            if not has(programs,terms) { programs = programs + [terms] }
+            if len(programs) == 8 { return programs }
+        }
+    }
+    for row in history {
+        let terms = row.list_stage.terms
+        if not has(programs,terms) { programs = programs + [terms] }
+        if len(programs) == 8 { return programs }
+    }
+    return programs
+}
 
 // policy/inventory.syn
-// Signed column IDs start at one. Zero denotes an absent term.
-// Sort each complement immediately before the first forbidden column.
-// A matching prefix then represents every earlier distinct feature at once.
-fn inventory(space,columns,labels,depth) {
+// IDs start at one, with four contiguous gains per descriptor. Zero
+// denotes an absent term and never contributes to a prediction.
+fn signed_basis(space,columns) {
     let atoms = [0]
     let vectors = [[]]
+    let starts = [0]
+    for i in range(len(space)) {
+        let start = len(atoms)
+        for k in [-2,-1,1,2] {
+            atoms = atoms + [[k,space[i]]]
+            starts = starts + [start]
+            vectors = vectors + [scale(columns[i],k)]
+        }
+    }
+    return {"atoms":atoms,"vectors":vectors,"starts":starts,"scores":[0]*len(atoms),"order":range(1,len(atoms))}
+}
+fn action_id(basis,term) {
+    for id in range(1,len(basis.atoms)) {
+        if term == basis.atoms[id] { return id }
+    }
+    assert false, "invalid signed feature"
+}
+fn decode_terms(basis,ids) {
+    let terms = []
+    for index in ids { if index > 0 { terms = terms + [basis.atoms[index]] } }
+    return terms
+}
+// Sort each complement immediately before the first forbidden column.
+// A matching prefix represents every earlier distinct feature at once.
+// For expansion keep the best signed term in the prefix. This maximizes
+// the joint additive neural score over exact fits without pruning any.
+fn inventory(basis,labels,depth,expand) {
+    let vectors = basis.vectors
     let entries = []
     let blocks = []
-    for i in range(len(space)) {
-        for k in [-2,-1,1,2] {
-            let index = len(atoms)
-            let v = scale(columns[i],k)
-            atoms = atoms + [[k,space[i]]]
-            vectors = vectors + [v]
-            if v == labels { blocks = blocks + [[[index],0,0]] }
-            let need = vsub(labels,v)
-            let edge = i*4
-            let chunk = [[v,index,0,index,0],[need,edge,1,index,0]]
-            if depth == 3 {
-                for j in range(1,edge+1) {
-                    let before = j-1-(j-1)%4
-                    if before > 0 { chunk = chunk + [[vsub(need,vectors[j]),before,1,j,index]] }
-                }
+    for index in basis.order {
+        let v = vectors[index]
+        if v == labels { blocks = blocks + [[[index],0,0]] }
+        let need = vsub(labels,v)
+        let edge = basis.starts[index]-1
+        let chunk = [[v,index,0,index,0],[need,edge,1,index,0]]
+        if depth == 3 {
+            for j in range(5,edge+1) {
+                chunk = chunk + [[vsub(need,vectors[j]),basis.starts[j]-1,1,j,index]]
             }
-            entries = entries + chunk
         }
+        entries = entries + chunk
     }
     let size = len(blocks)
     let group = []
     let key = []
     let chunk = []
+    let lead = 0
+    let best = []
+    let scores = basis.scores
     for entry in sorted(entries) {
-        if entry[0] != key { key = entry[0] group = [] }
-        if entry[2] == 0 { group = group + [entry[3]] } else {
+        if entry[0] != key { key = entry[0] group = [] lead = 0 }
+        let j = entry[3]
+        if entry[2] == 0 {
+            group = group + [j]
+            if lead == 0 or scores[j] > scores[lead] { lead = j }
+        } else {
             if len(group) > 0 {
+                let k = entry[4]
                 size = size + len(group)
-                chunk = chunk + [[group,entry[3],entry[4]]]
+                chunk = chunk + [[group,j,k]]
                 if len(chunk) == 64 { blocks = blocks + chunk chunk = [] }
+                if expand and k > 0 {
+                    let rank = [0-scores[lead]-scores[j]-scores[k],lead,j,k]
+                    if len(best) == 0 or rank < best { best = rank }
+                }
             }
         }
     }
-    return {"size":size,"blocks":blocks+chunk,"atoms":atoms}
-}
-fn decode_terms(pool,ids) {
-    let terms = []
-    for index in ids { if index > 0 { terms = terms + [pool.atoms[index]] } }
-    return terms
+    let proposal = []
+    if len(best) > 0 { proposal = decode_terms(basis,[best[1],best[2],best[3]]) }
+    let n = len(basis.order)
+    let total = n + int(n*(n-4)/2)
+    if depth == 3 { total = total + int(n*(n-4)*(n-8)/6) }
+    return {"size":size,"blocks":blocks+chunk,"atoms":basis.atoms,"proposal":proposal,"depth":depth,"full":size == total}
 }
 fn witnesses(pool) {
     let result = []
@@ -2768,58 +2886,137 @@ fn witnesses(pool) {
     return result
 }
 
-// policy/families.syn
-// First test the inherited pair, then free one coefficient. Count only
-// the selected local family so coverage has a reproducible denominator.
-fn local_family(space,columns,labels,parents,flexible) {
-    for slot in [-1,0,1] {
-        if flexible or slot == -1 {
-            for parent in parents {
-                let pair = parent.list_stage.terms
-                let pos = []
-                for i in range(len(space)) {
-                    if space[i] == pair[0][1] or space[i] == pair[1][1] { pos = pos + [i] }
+// The first nonempty family is only part of what the anchors can express.
+// For each possible later signed term, index the earlier terms with which
+// either parent permits it to occur. The same pair can have two derivations.
+fn inherited_pairs(pool,plans) {
+    let table = [[]]
+    for id in range(1,len(pool.atoms)) {
+        let earlier = []
+        for entry in plans {
+            if entry[5] == id and not has(earlier,entry[4]) { earlier = earlier + [entry[4]] }
+        }
+        table = table + [earlier]
+    }
+    return table
+}
+fn inherited_scope(pool,plans) {
+    let table = inherited_pairs(pool,plans)
+    let count = 0
+    let rival = []
+    for block in pool.blocks {
+        let group = block[0]
+        let j = block[1]
+        let k = block[2]
+        // A shorter program is outside the three-term extension grammar.
+        if k > 0 and has(table[k],j) {
+            count = count+len(group)
+        } else {
+            let covered = []
+            if k > 0 {
+                for index in table[j]+table[k] {
+                    if has(group,index) and not has(covered,index) { covered = covered + [index] }
                 }
-                let count = 0
-                let first = []
-                let choices = [0]
-                if slot >= 0 { choices = [-2,-1,1,2] }
-                for k in choices {
-                    let a = pair[0]
-                    let b = pair[1]
-                    if slot == 0 { a = [k,a[1]] }
-                    if slot == 1 { b = [k,b[1]] }
-                    let rem = vsub(vsub(labels,scale(columns[pos[0]],a[0])),scale(columns[pos[1]],b[0]))
-                    for j in range(len(space)) {
-                        if not has(pos,j) {
-                            for gain in [-2,-1,1,2] {
-                                if scale(columns[j],gain) == rem {
-                                    count = count + 1
-                                    if len(first) == 0 {
-                                        let t = [gain,space[j]]
-                                        first = [a,b,t]
-                                        if j < pos[1] { first = [a,t,b] }
-                                        if j < pos[0] { first = [t,a,b] }
-                                    }
-                                }
-                            }
-                        }
-                    }
+            }
+            count = count+len(covered)
+            if len(rival) == 0 and len(covered) < len(group) {
+                for index in group {
+                    if not has(covered,index) and len(rival) == 0 { rival = decode_terms(pool,[index,j,k]) }
                 }
-                if count > 0 { return {"count":count,"first":first,"slot":slot} }
             }
         }
     }
-    return {"count":0,"first":[],"slot":-1}
+    return {"count":count,"rival":rival}
 }
-fn signals() {
-    let result = []
-    for prefix in [[],[0],[0,0]] {
-        for suffix in [[1],[-1],[2],[1,1],[1,-1],[1,0,1],[1,0,-1],[1,-1,1],[1,2,-1],[-2,1,1]] {
-            result = result + [prefix+suffix]
+
+// policy/families.syn
+fn operation_logit(basis,id,labels) {
+    let x = operation_input(basis.atoms[id],basis.vectors[id],labels)
+    return dot(basis.learner.output,operation_hidden(basis.learner,x))
+}
+fn guide_operations(basis,programs,labels) {
+    basis.learner = operation_network(basis,programs)
+    let scores = [0]
+    let ranked = []
+    for id in range(1,len(basis.atoms)) {
+        let logit = operation_logit(basis,id,labels)
+        scores = scores + [logit]
+        ranked = ranked + [[0-logit,id]]
+    }
+    let order = []
+    for entry in sorted(ranked) { order = order + [entry[1]] }
+    basis.scores = scores
+    basis.order = order
+    return basis
+}
+
+// Preserving both gains is the first search tier. Within each tier the
+// learned score selects the parent, the free slot and its proposed gain.
+// All choices remain reachable when a high score fails the residual check.
+fn family_rank(basis,labels,parent,slot,a,b) {
+    let score = 0
+    if has(basis,"learner") {
+        // Score the pair in context. Each term is also predicted after
+        // removing its sibling from the working target.
+        score = basis.scores[a]+basis.scores[b]
+        score = score+operation_logit(basis,a,vsub(labels,basis.vectors[b]))
+        score = score+operation_logit(basis,b,vsub(labels,basis.vectors[a]))
+    }
+    return [int(slot >= 0),-score,parent,slot,a,b]
+}
+fn family_order(basis,labels,parents,flexible) {
+    let plans = []
+    for i in range(len(parents)) {
+        let pair = parents[i].list_stage.terms
+        let a = action_id(basis,pair[0])
+        let b = action_id(basis,pair[1])
+        plans = plans + [family_rank(basis,labels,i,-1,a,b)]
+        if flexible {
+            for offset in range(4) {
+                let left = basis.starts[a]+offset
+                let right = basis.starts[b]+offset
+                if left != a { plans = plans + [family_rank(basis,labels,i,0,left,b)] }
+                if right != b { plans = plans + [family_rank(basis,labels,i,1,a,right)] }
+            }
         }
     }
-    return result
+    return sorted(plans)
+}
+fn local_family(basis,labels,parents,flexible) {
+    let guide = {"first_trial":[],"first_change":[],"first_fit_at":0,"slot":-1,"tested":0}
+    let first = []
+    let count = 0
+    let selected = []
+    let plans = family_order(basis,labels,parents,flexible)
+    for entry in plans {
+        let key = [entry[2],entry[3]]
+        // Complete the selected family for an exact local count. Repeated
+        // inherited gains already failed before entering the flexible tier.
+        if count == 0 or key == selected {
+            let a = entry[4]
+            let b = entry[5]
+            if entry[3] >= 0 and len(guide.first_change) == 0 {
+                guide.first_change = decode_terms(basis,[a,b])
+            }
+            let rem = vsub(vsub(labels,basis.vectors[a]),basis.vectors[b])
+            for id in basis.order {
+                if basis.starts[id] != basis.starts[a] and basis.starts[id] != basis.starts[b] {
+                    guide.tested = guide.tested+1
+                    if guide.tested == 1 { guide.first_trial = decode_terms(basis,sorted([a,b,id])) }
+                    if basis.vectors[id] == rem {
+                        count = count+1
+                        if count == 1 {
+                            selected = key
+                            guide.first_fit_at = guide.tested
+                            guide.slot = entry[3]
+                            first = decode_terms(basis,sorted([a,b,id]))
+                        }
+                    }
+                }
+            }
+        }
+    }
+    return {"count":count,"first":first,"guide":guide,"plans":plans}
 }
 
 // policy/probe_network.syn
@@ -2860,13 +3057,151 @@ fn probe_network(rows,probes) {
     }
     scores = []
     for x in data { scores = scores + [dot(weights,x)] }
-    return {"active":true,"scores":scores}
+    return {"active":true,"scores":scores,"capacity":64*len(hidden)}
+}
+
+// Score joint (descriptor, coefficient) actions. Only working columns and
+// live programs enter this model. A score has no standing as evidence.
+// Quantize 8 * dot(v,y) / (||v||^2 + ||y||^2) toward zero. The
+// four thresholds preserve sign and scale without float rounding.
+fn scaled_alignment(projection,total) {
+    if total == 0 { return 0 }
+    let magnitude = 8*abs(projection)
+    let level = 0
+    for step in [1,2,3,4] {
+        if magnitude >= step*total { level = step }
+    }
+    if projection < 0 { return -level }
+    return level
+}
+fn operation_input(action,vector,target) {
+    let f = action[1]
+    let k = action[0]
+    let projection = dot(vector,target)
+    let squared_norm = dot(vector,vector)
+    // Quantized alignment and residual improvement, without division.
+    let direction = scaled_alignment(projection,squared_norm+dot(target,target))
+    let shape = [1,int(f[0] == 3),int(f[0] == 4),int(f[1] >= 0),int(f[0] == f[1])]
+    let transform = [int(f[2] == "abs"),int(f[2] == "neg"),int(f[3] > 1)]
+    let parameter = [int(k > 0),int(abs(k) == 2)]
+    let alignment = [direction,int(2*projection > squared_norm),int(squared_norm > 0 and 4*abs(squared_norm-projection) <= squared_norm),int(vector == target)]
+    return shape + transform + parameter + alignment
+}
+fn operation_hidden(net,x) {
+    let result = []
+    for row in net.hidden { result = result + [max(0,dot(row,x))] }
+    return result
+}
+fn rank_update(net,positive,negative) {
+    let good = operation_hidden(net,positive)
+    let bad = operation_hidden(net,negative)
+    let delta = vsub(good,bad)
+    if dot(net.output,delta) >= 8 { return net }
+    // Clipped integer subgradient of a pairwise hinge loss. Both layers
+    // use the old activations and output weights for the same update.
+    let next = []
+    for i in range(len(net.hidden)) {
+        let w = net.hidden[i]
+        let step = max(-1,min(1,net.output[i]))
+        if good[i] > 0 { w = vadd(w,scale(positive,step)) }
+        if bad[i] > 0 { w = vsub(w,scale(negative,step)) }
+        next = next + [clip(w,-12,12)]
+    }
+    net.hidden = next
+    net.output = clip(vadd(net.output,clip(delta,-1,1)),-12,12)
+    return net
+}
+fn operation_pairs(basis,programs) {
+    let pairs = []
+    for terms in programs {
+        // Re-evaluate the teacher on this design. Its label never comes
+        // from the current target, validation responses or a verifier.
+        let target = [0]*len(basis.vectors[1])
+        let ids = []
+        for term in terms {
+            let id = action_id(basis,term)
+            target = vadd(target,basis.vectors[id])
+            ids = ids + [id]
+        }
+        for id in ids {
+            let positive = operation_input(basis.atoms[id],basis.vectors[id],target)
+            // Mask the selected term as a second lesson. After subtracting
+            // all known siblings, the remaining label is its own vector.
+            let actual = basis.vectors[id]
+            let masked = operation_input(basis.atoms[id],actual,actual)
+            let start = basis.starts[id]
+            // Contrast the demonstrated term with other gains of the
+            // same descriptor and other descriptors at the same gain.
+            let alternatives = range(start,start+4)
+            let other = []
+            for offset in [1,9,17] {
+                other = other + [1+(id-1+4*offset)%(len(basis.atoms)-1)]
+            }
+            for j in alternatives+other {
+                if not has(ids,j) {
+                    let negative = operation_input(basis.atoms[j],basis.vectors[j],target)
+                    let distractor = operation_input(basis.atoms[j],basis.vectors[j],actual)
+                    if positive != negative { pairs = pairs + [[positive,negative]] }
+                    if masked != distractor { pairs = pairs + [[masked,distractor]] }
+                }
+            }
+        }
+    }
+    return pairs
+}
+fn operation_network(basis,programs) {
+    // Deterministic initialization. Four units initially gate on agreement,
+    // direction, sign and scale. The ranking updates train every input.
+    let hidden = [[1,0,0,0,0,0,0,0,0,0,0,1,1,0]]
+    hidden = hidden + [[0,0,0,0,0,0,0,0,0,0,1,0,0,1]]
+    hidden = hidden + [[0,0,0,0,0,0,0,0,1,0,0,0,0,0]]
+    hidden = hidden + [[0,0,0,0,0,0,0,0,0,1,0,0,0,0]]
+    let net = {"output":[1,1,1,-1],"hidden":hidden}
+    let pairs = operation_pairs(basis,programs)
+    for epoch in range(2) {
+        for pair in pairs { net = rank_update(net,pair[0],pair[1]) }
+    }
+    return net
 }
 
 // policy/experiments.syn
-fn predictions(pool,values) {
+// With no discriminating observation every signed program survives.
+// An output histogram of arity d is centered at d*radius. Appending a
+// feature shifts the previous histogram once per allowed coefficient.
+fn add_column(histogram,x,radius) {
+    if x == 0 { return [0]*radius + scale(histogram,4) + [0]*radius }
+    let left = [0]*(radius-x)
+    let right = [0]*(radius+x)
+    let single = vadd(left+histogram+right,right+histogram+left)
+    left = [0]*(radius-2*x)
+    right = [0]*(radius+2*x)
+    return vadd(single,vadd(left+histogram+right,right+histogram+left))
+}
+fn opening_cost(values,depth,size) {
+    let radius = 2*max(abs(min(values)),abs(max(values)))
+    let pad = [0]*radius
+    let one = [0]*(2*radius+1)
+    let two = [0]*(4*radius+1)
+    let three = [0]*(6*radius+1)
+    for x in values {
+        // Descending arity excludes repeated descriptors.
+        if depth == 3 { three = vadd(three,add_column(two,x,radius)) }
+        two = vadd(two,add_column(one,x,radius))
+        one = vadd(one,add_column([1],x,radius))
+    }
+    let histogram = vadd(pad+one+pad,two)
+    if depth == 3 { histogram = vadd(pad+histogram+pad,three) }
+    assert sum(histogram) == size, "opening count disagrees with inventory"
+    return [dot(histogram,histogram),max(histogram)]
+}
+
+fn probe_values(values) {
     let v = [0]
     for x in values { v = v + [-2*x,-x,x,2*x] }
+    return v
+}
+fn predictions(pool,values) {
+    let v = probe_values(values)
     let result = []
     let chunk = []
     for block in pool.blocks {
@@ -2894,37 +3229,57 @@ fn collisions(values) {
 // The second probe may depend on the first answer. A singleton leaf
 // needs no further observation. No future labels enter this calculation.
 fn continuation(group,table) {
-    let best = [len(group)*len(group),len(group)]
+    let best = [len(group)*len(group),len(group),-1]
     if len(group) > 1 {
-        for row in table {
+        for j in range(len(table)) {
+            let row = table[j]
             let values = []
             for i in group { values = values + [row[i]] }
-            let cost = collisions(values)
+            let cost = collisions(values) + [j]
             if cost < best { best = cost }
             if best[1] == 1 { return best }
         }
     }
     return best
 }
-fn lookahead(values,table) {
+fn lookahead(values,table,probes) {
     let entries = []
     for i in range(len(values)) { entries = entries + [[values[i],i]] }
-    let last = 0
+    let last = entries[0][0]
     let group = []
     let total = 0
     let worst = 0
+    let branches = []
     for entry in sorted(entries) {
         if last != entry[0] and len(group) > 0 {
-            let cost = continuation(group,table)
-            total = total+cost[0]
-            worst = max(worst,cost[1])
+            branches = branches + [[last,group]]
             group = []
         }
         last = entry[0]
         group = group + [entry[1]]
     }
-    let cost = continuation(group,table)
-    return [total+cost[0],max(worst,cost[1])]
+    let forecast = []
+    for branch in branches + [[last,group]] {
+        let cost = continuation(branch[1],table)
+        total = total+cost[0]
+        worst = max(worst,cost[1])
+        let probe = []
+        if cost[2] >= 0 { probe = probes[cost[2]] }
+        forecast = forecast + [{"answer":branch[0],"remaining":len(branch[1]),"next":probe}]
+    }
+    return {"cost":[total,worst],"branches":forecast}
+}
+// An exact optimum can separate the pool even when the first two
+// witnesses agree on it. Choose a real counterexample for that probe.
+fn disagreement(pool,values,y) {
+    let v = probe_values(values)
+    for block in pool.blocks {
+        let offset = v[block[1]] + v[block[2]]
+        for index in block[0] {
+            if v[index]+offset != y { return decode_terms(pool,[index,block[1],block[2]]) }
+        }
+    }
+    assert false, "informative experiment lacks a witness"
 }
 fn design_question(lesson,pool,first,second,teachers,coverage,room) {
     if room < 1 { return lag_failure("EXAMPLE_LIMIT") }
@@ -2933,10 +3288,14 @@ fn design_question(lesson,pool,first,second,teachers,coverage,room) {
     let horizon = 0
     let scope = "neural"
     if not net.active { scope = "witness" }
-    if pool.size <= 3072 and lesson.strategy != "ranked" {
+    let work = pool.size*len(probes)
+    let opening = pool.full and lesson.strategy != "ranked"
+    let prior = []
+    if opening and not net.active { scope = "grammar" horizon = 1 }
+    if not pool.full and work <= 92160 and lesson.strategy != "ranked" {
         scope = "survivors"
         horizon = 1
-        if pool.size <= 24 and room >= 2 and lesson.strategy == "expanding" { horizon = 2 }
+        if work*len(probes) <= 21600 and room >= 2 and lesson.strategy == "expanding" { horizon = 2 }
     }
     let table = []
     let space = feature_space()
@@ -2944,36 +3303,69 @@ fn design_question(lesson,pool,first,second,teachers,coverage,room) {
         for xs in probes { table = table + [predictions(pool,feature_row(space,xs))] }
     }
     let best = []
-    let obs = {}
+    let chosen = 0
+    let design = {}
     for i in range(len(probes)) {
         let xs = probes[i]
-        let x = feature_trace(first,xs,0,false)
-        let y = feature_trace(second,xs,0,false)
-        if x != y {
-            let score = [-net.scores[i],i]
-            let design = {"scope":scope,"neural":net.active,"score":net.scores[i]}
-            if horizon > 0 {
-                let values = []
-                if horizon == 2 { values = table[i] } else { values = predictions(pool,feature_row(space,xs)) }
-                let cost = collisions(values)
-                score = cost + score
-                design.sum_squares = cost[0]
-                design.worst = cost[1]
-                if horizon == 2 {
-                    let future = lookahead(values,table)
-                    score = future + score
-                    design.future_sum_squares = future[0]
-                    design.future_worst = future[1]
+        let score = [-net.scores[i],i]
+        let trial = {"scope":scope,"neural":net.active,"score":net.scores[i]}
+        let useful = false
+        if horizon == 0 and not opening {
+            useful = feature_trace(first,xs,0,false) != feature_trace(second,xs,0,false)
+        } else {
+            let cost = []
+            if opening {
+                cost = opening_cost(feature_row(space,xs),pool.depth,pool.size)
+            } else {
+                if horizon == 2 { cost = collisions(table[i]) } else {
+                    cost = collisions(predictions(pool,feature_row(space,xs)))
                 }
             }
-            if len(best) == 0 or score < best {
-                best = score
-                obs = {"kind":"feature_experiment","phase":"separate","a":xs,"b":0,"first":first,"second":second,"first_value":x,"second_value":y,"design":design}
+            useful = cost[1] < pool.size
+            score = cost + score
+            if opening {
+                if len(prior) == 0 or cost+[i] < prior { prior = cost+[i] }
+                // The neural opening has no conditional lookahead. Weight
+                // the exact grammar prior by predicted inactivity. Clip
+                // the penalty to [1,2] in units of one training target.
+                if net.active {
+                    let activity = max(0,min(net.capacity,net.scores[i]))
+                    trial.weighted_cost = cost[0]*(2*net.capacity-activity)
+                    score = [trial.weighted_cost]+score
+                }
             }
+            trial.sum_squares = cost[0]
+            trial.worst = cost[1]
+            if horizon == 2 and useful {
+                let forecast = lookahead(table[i],table,probes)
+                let future = forecast.cost
+                score = future + score
+                trial.future_sum_squares = future[0]
+                trial.future_worst = future[1]
+                trial.branches = forecast.branches
+            }
+        }
+        if useful and (len(best) == 0 or score < best) {
+            best = score
+            chosen = i
+            design = trial
         }
     }
     if len(best) == 0 { return lag_failure("UNSEPARATED_FEATURES") }
+    if opening {
+        design.prior = {"a":probes[prior[2]],"sum_squares":prior[0],"worst":prior[1]}
+    }
+    let xs = probes[chosen]
+    let x = feature_trace(first,xs,0,false)
+    let y = feature_trace(second,xs,0,false)
+    if x == y {
+        second = disagreement(pool,feature_row(space,xs),x)
+        y = feature_trace(second,xs,0,false)
+    }
+    assert x != y, "witness disagreement"
     coverage.horizon = horizon
+    let obs = {"kind":"feature_experiment","phase":"separate","a":xs,"b":0,"first":first,"second":second,"first_value":x,"second_value":y}
+    obs.design = design
     obs.coverage = coverage
     return feature_question(lesson.rows,obs)
 }
@@ -2982,57 +3374,80 @@ fn design_question(lesson,pool,first,second,teachers,coverage,room) {
 fn investigate(lesson,memo,target) {
     let labels = []
     let design = []
-    let held = []
-    let rows = []
+    let rows = working_rows(lesson)
+    let room = 18-len(rows)
+    if room < 0 { return lag_failure("EXAMPLE_LIMIT") }
     let space = feature_space()
-    let room = 18
-    for row in lesson.rows {
-        if row[0] == feature_check() and row[1] == 1 { held = [row] } else {
-            if row[0] != stress_check() or row[1] != -2 {
-                rows = rows + [row]
-                labels = labels + [row[2]-row[1]]
-                design = design + [feature_row(space,row[0])]
-                room = room-1
-            }
-        }
+    for row in rows {
+        labels = labels + [row[2]-row[1]]
+        design = design + [feature_row(space,row[0])]
     }
     let columns = transpose(design)
+    let basis = signed_basis(space,columns)
     let depth = 2
     let history = teachers(memo,target)
     let parents = []
-    let local = {"count":0,"first":[],"slot":-1}
+    let local = {"count":0,"first":[]}
+    let hybrid = lesson.strategy == "adaptive" or lesson.strategy == "expanding"
     let expand = lesson.strategy == "expanding"
     if has(["composed","adaptive","expanding"],lesson.strategy) {
         depth = 3
         parents = anchors(history)
         if len(parents) == 0 { return lag_failure("NO_SHARED_ABSTRACTION") }
-        local = local_family(space,columns,labels,parents,lesson.strategy != "composed")
+        let programs = []
+        if hybrid {
+            programs = operation_programs(memo,target,parents,history)
+            basis = guide_operations(basis,programs,labels)
+        }
+        local = local_family(basis,labels,parents,hybrid)
+        local.guide.training_programs = len(programs)
         if local.count == 0 and not expand { return lag_failure("NO_COMPOSITION_FIT") }
     }
-    let pool = inventory(space,columns,labels,depth)
+    let pool = inventory(basis,labels,depth,expand and local.count == 0)
     if pool.size == 0 { return lag_failure("NO_GLOBAL_FIT") }
     if depth == 2 { local.count = pool.size }
     let coverage = {"survivors":pool.size,"local":local.count,"outside":pool.size-local.count,"horizon":0}
+    let contrast = []
+    if hybrid {
+        let inherited = local.count
+        if local.count > 0 and pool.size > local.count {
+            let scope = inherited_scope(pool,local.plans)
+            inherited = scope.count
+            contrast = scope.rival
+        }
+        assert inherited >= local.count and inherited <= pool.size, "invalid inherited coverage"
+        local.guide.inherited = inherited
+        local.guide.beyond = pool.size-inherited
+    }
     let choices = witnesses(pool)
     let terms = choices[0]
+    if len(local.first) > 0 { terms = local.first }
+    if len(pool.proposal) > 0 { terms = pool.proposal }
+    if hybrid { local.guide.proposal = terms }
     if pool.size > 1 {
-        let rival = choices[1]
-        if len(local.first) > 0 {
-            terms = local.first
-            if terms == rival { rival = choices[0] }
+        let rival = choices[0]
+        if terms == rival { rival = choices[1] }
+        if len(contrast) > 0 { rival = contrast }
+        let question = design_question(lesson,pool,terms,rival,history,coverage,room)
+        if hybrid and question.reason == "NEED_EXPERIMENT" {
+            let obs = question.observations[0]
+            obs.synthesis = local.guide
         }
-        return design_question(lesson,pool,terms,rival,history,coverage,room)
+        return question
     }
+    assert terms == choices[0], "proposal disagrees with unique global fit"
     if depth == 3 and len(terms) != 3 { return lag_failure("SIMPLER_FEATURE") }
     if quarantined(memo,terms) { return lag_failure("FEATURE_QUARANTINED") }
     assert feature_consistent(terms,rows,false), "inventory disagreement"
-    if len(held) == 0 {
-        return feature_question(lesson.rows,{"kind":"feature_experiment","phase":"validate","a":feature_check(),"b":1,"coverage":coverage})
+    let validation_result = validate_controls(lesson,terms,true)
+    if validation_result.reason == "NEED_EXPERIMENT" {
+        let pending = validation_result.observations[0]
+        pending.coverage = coverage
+        if hybrid { pending.synthesis = local.guide }
     }
-    if not feature_consistent(terms,held,false) { return lag_failure("FEATURE_COUNTEREXAMPLE") }
-    let stress = validate_stress(lesson,terms)
-    if stress.reason != "" { return stress }
+    if validation_result.reason != "" { return validation_result }
     let obs = {"kind":"feature_synthesis","terms":terms,"coverage":coverage}
+    if hybrid { obs.synthesis = local.guide }
     let result = {"reason":"LOCAL_FEATURE_SYNTHESIS","observations":[obs],"features":terms}
     if depth == 2 {
         result.list_stage = {"schema":"list.feature/v1","terms":terms}
@@ -3053,13 +3468,7 @@ fn investigate(lesson,memo,target) {
 // policy/feature_search.syn
 fn feature_search(lesson,memo,target) {
     if lesson.strategy != "" { return investigate(lesson,memo,target) }
-    let rows = []
-    let held = []
-    for row in lesson.rows {
-        if row[0] == feature_check() and row[1] == 1 { held = [row] } else {
-            if row[0] != stress_check() or row[1] != -2 { rows = rows + [row] }
-        }
-    }
+    let rows = working_rows(lesson)
     let terms = []
     let source = {}
     if lesson.scan {
@@ -3082,21 +3491,14 @@ fn feature_search(lesson,memo,target) {
         terms = fits[0]
         assert feature_consistent(terms,rows,false), "feature search disagreement"
     }
-    if len(held) == 0 {
-        return feature_question(lesson.rows,{"kind":"feature_experiment","phase":"validate","a":feature_check(),"b":1})
-    }
-    if not feature_consistent(terms,held,lesson.scan) { return lag_failure("FEATURE_COUNTEREXAMPLE") }
+    let validation_result = validate_controls(lesson,terms,has(source,"parents"))
+    if validation_result.reason != "" { return validation_result }
     let obs = {"kind":"feature_synthesis","terms":terms}
     if lesson.scan {
         obs.kind = "feature_transfer"
         if has(source,"parents") {
-            let check = validate_stress(lesson,terms)
-            if check.reason != "" { return check }
             obs.evidence_refs = source.parents + [source.source]
             return {"reason":"LOCAL_COMPOSITION_TRANSFER","observations":[obs],"features":terms,"keys":source.keys + [source.task]}
-        }
-        for row in lesson.rows {
-            if len(row[0]) == 17 and not feature_consistent(terms,[row],true) { return lag_failure("FEATURE_COUNTEREXAMPLE") }
         }
         obs.evidence_refs = [source.source]
         return {"reason":"LOCAL_FEATURE_TRANSFER","observations":[obs],"features":terms,"keys":[source.task]}

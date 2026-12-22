@@ -1,13 +1,13 @@
 // Signed list lessons have a fixed data-only syntax. Parse only the exact
 // source and statement pair. Nothing in a case becomes executable text.
-fn sequence_data(token, limit) {
+fn sequence_data(token, limit, bound) {
     if not starts_with(token,"[") or not ends_with(token,"]") { return {"ok":false} }
     if token == "[]" { return {"ok":true,"value":[]} }
     let parts = split(substring(token,1,len(token)-1),",")
     if len(parts) > limit { return {"ok":false} }
     let values = []
     for part in parts {
-        let n = study_number(part)
+        let n = bounded_study_number(part,bound)
         if not n.ok or str(n.value) != part { return {"ok":false} }
         values = values + [n.value]
     }
@@ -52,17 +52,22 @@ fn list_lesson(text, statement, path, lf) {
         let legacy = not discover and not scan
         if discover or scan or (limit == 12 and not infer and not recall) { limit = 16 }
         if strategy != "" or scan { limit = 17 }
-        let xs = sequence_data(fields[0],limit)
+        let xs = sequence_data(fields[0],limit,256)
         let seed = study_number(fields[1])
         if not xs.ok or not seed.ok or str(seed.value) != fields[1] { return bad }
         if len(xs.value) == 17 and (xs.value != stress_check() or seed.value != -2) { return bad }
         if legacy and len(xs.value) > 12 and (xs.value != feature_check() or seed.value != 1) { return bad }
+        if (strategy != "" or scan) and xs.value == feature_check() and seed.value != 1 { return bad }
+        // Only the fixed stress signal needs a wider label range. Its
+        // three largest absolute columns are 79, 57, 31 at gain two.
+        let label_bound = 256
+        if len(xs.value) == 17 { label_bound = 336 }
         let key = [xs.value,seed.value]
         if has(seen,key) { return bad }
         seen = seen + [key]
         let label = {}
-        if starts_with(fields[2],"[") { label = sequence_data(fields[2],limit) } else {
-            label = study_number(fields[2])
+        if starts_with(fields[2],"[") { label = sequence_data(fields[2],limit,label_bound) } else {
+            label = bounded_study_number(fields[2],label_bound)
             if str(label.value) != fields[2] { return bad }
         }
         if not label.ok { return bad }

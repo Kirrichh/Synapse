@@ -1,52 +1,88 @@
-// First test the inherited pair, then free one coefficient. Count only
-// the selected local family so coverage has a reproducible denominator.
-fn local_family(space,columns,labels,parents,flexible) {
-    for slot in [-1,0,1] {
-        if flexible or slot == -1 {
-            for parent in parents {
-                let pair = parent.list_stage.terms
-                let pos = []
-                for i in range(len(space)) {
-                    if space[i] == pair[0][1] or space[i] == pair[1][1] { pos = pos + [i] }
-                }
-                let count = 0
-                let first = []
-                let choices = [0]
-                if slot >= 0 { choices = [-2,-1,1,2] }
-                for k in choices {
-                    let a = pair[0]
-                    let b = pair[1]
-                    if slot == 0 { a = [k,a[1]] }
-                    if slot == 1 { b = [k,b[1]] }
-                    let rem = vsub(vsub(labels,scale(columns[pos[0]],a[0])),scale(columns[pos[1]],b[0]))
-                    for j in range(len(space)) {
-                        if not has(pos,j) {
-                            for gain in [-2,-1,1,2] {
-                                if scale(columns[j],gain) == rem {
-                                    count = count + 1
-                                    if len(first) == 0 {
-                                        let t = [gain,space[j]]
-                                        first = [a,b,t]
-                                        if j < pos[1] { first = [a,t,b] }
-                                        if j < pos[0] { first = [t,a,b] }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-                if count > 0 { return {"count":count,"first":first,"slot":slot} }
+fn operation_logit(basis,id,labels) {
+    let x = operation_input(basis.atoms[id],basis.vectors[id],labels)
+    return dot(basis.learner.output,operation_hidden(basis.learner,x))
+}
+fn guide_operations(basis,programs,labels) {
+    basis.learner = operation_network(basis,programs)
+    let scores = [0]
+    let ranked = []
+    for id in range(1,len(basis.atoms)) {
+        let logit = operation_logit(basis,id,labels)
+        scores = scores + [logit]
+        ranked = ranked + [[0-logit,id]]
+    }
+    let order = []
+    for entry in sorted(ranked) { order = order + [entry[1]] }
+    basis.scores = scores
+    basis.order = order
+    return basis
+}
+
+// Preserving both gains is the first search tier. Within each tier the
+// learned score selects the parent, the free slot and its proposed gain.
+// All choices remain reachable when a high score fails the residual check.
+fn family_rank(basis,labels,parent,slot,a,b) {
+    let score = 0
+    if has(basis,"learner") {
+        // Score the pair in context. Each term is also predicted after
+        // removing its sibling from the working target.
+        score = basis.scores[a]+basis.scores[b]
+        score = score+operation_logit(basis,a,vsub(labels,basis.vectors[b]))
+        score = score+operation_logit(basis,b,vsub(labels,basis.vectors[a]))
+    }
+    return [int(slot >= 0),-score,parent,slot,a,b]
+}
+fn family_order(basis,labels,parents,flexible) {
+    let plans = []
+    for i in range(len(parents)) {
+        let pair = parents[i].list_stage.terms
+        let a = action_id(basis,pair[0])
+        let b = action_id(basis,pair[1])
+        plans = plans + [family_rank(basis,labels,i,-1,a,b)]
+        if flexible {
+            for offset in range(4) {
+                let left = basis.starts[a]+offset
+                let right = basis.starts[b]+offset
+                if left != a { plans = plans + [family_rank(basis,labels,i,0,left,b)] }
+                if right != b { plans = plans + [family_rank(basis,labels,i,1,a,right)] }
             }
         }
     }
-    return {"count":0,"first":[],"slot":-1}
+    return sorted(plans)
 }
-fn signals() {
-    let result = []
-    for prefix in [[],[0],[0,0]] {
-        for suffix in [[1],[-1],[2],[1,1],[1,-1],[1,0,1],[1,0,-1],[1,-1,1],[1,2,-1],[-2,1,1]] {
-            result = result + [prefix+suffix]
+fn local_family(basis,labels,parents,flexible) {
+    let guide = {"first_trial":[],"first_change":[],"first_fit_at":0,"slot":-1,"tested":0}
+    let first = []
+    let count = 0
+    let selected = []
+    let plans = family_order(basis,labels,parents,flexible)
+    for entry in plans {
+        let key = [entry[2],entry[3]]
+        // Complete the selected family for an exact local count. Repeated
+        // inherited gains already failed before entering the flexible tier.
+        if count == 0 or key == selected {
+            let a = entry[4]
+            let b = entry[5]
+            if entry[3] >= 0 and len(guide.first_change) == 0 {
+                guide.first_change = decode_terms(basis,[a,b])
+            }
+            let rem = vsub(vsub(labels,basis.vectors[a]),basis.vectors[b])
+            for id in basis.order {
+                if basis.starts[id] != basis.starts[a] and basis.starts[id] != basis.starts[b] {
+                    guide.tested = guide.tested+1
+                    if guide.tested == 1 { guide.first_trial = decode_terms(basis,sorted([a,b,id])) }
+                    if basis.vectors[id] == rem {
+                        count = count+1
+                        if count == 1 {
+                            selected = key
+                            guide.first_fit_at = guide.tested
+                            guide.slot = entry[3]
+                            first = decode_terms(basis,sorted([a,b,id]))
+                        }
+                    }
+                }
+            }
         }
     }
-    return result
+    return {"count":count,"first":first,"guide":guide,"plans":plans}
 }

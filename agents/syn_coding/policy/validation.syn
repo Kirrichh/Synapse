@@ -1,0 +1,33 @@
+// The two longer signals test extrapolation only after identification.
+fn stress_check() { return [2,0,-1,-2,1,1,-1,0,2,-1,1,0,-2,1,2,0,-1] }
+fn control_signal(row) {
+    if row[0] == feature_check() and row[1] == 1 { return 1 }
+    if row[0] == stress_check() and row[1] == -2 { return 2 }
+    return 0
+}
+fn working_rows(lesson) {
+    let rows = []
+    for row in lesson.rows {
+        if control_signal(row) == 0 { rows = rows + [row] }
+    }
+    return rows
+}
+fn validate_controls(lesson,terms,require_stress) {
+    let missing = true
+    let need_stress = require_stress
+    for row in lesson.rows {
+        let signal = control_signal(row)
+        if signal > 0 {
+            if not feature_consistent(terms,[row],lesson.scan) { return lag_failure("FEATURE_COUNTEREXAMPLE") }
+            if signal == 1 { missing = false } else { need_stress = false }
+        }
+    }
+    if len(lesson.rows)+int(missing)+int(need_stress) > 20 { return lag_failure("EXAMPLE_LIMIT") }
+    if missing {
+        return feature_question(lesson.rows,{"kind":"feature_experiment","phase":"validate","a":feature_check(),"b":1})
+    }
+    if need_stress {
+        return feature_question(lesson.rows,{"kind":"feature_experiment","phase":"validate","a":stress_check(),"b":-2})
+    }
+    return {"reason":""}
+}

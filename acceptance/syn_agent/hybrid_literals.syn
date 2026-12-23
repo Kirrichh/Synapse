@@ -1,0 +1,41 @@
+// Feed public examples in file order, without running external code.
+// Input: {agent_input:{lf,cr,cases:[{id,rows:[[xs,0,y],...]}]}}.
+// Extract all literal integer lists with literal integer outputs in the
+// lesson input range. Three examples per function, then up to eight
+// answers from the same external oracle as the fixed-input benchmark.
+// Never use the remaining rows to answer questions.
+fn literal_trial(item,lf,cr) {
+    let n = len(item.rows)
+    let record = [item.id,str(n)]
+    if n < 3 { return record+["0","SKIP","TOO_FEW_ROWS","UNTESTED"] }
+    let id = int(substring(item.id,10))
+    assert has([35,47,69,73,85,90,94,108,114,121,128,133,135,142,146,151],id), "no oracle"
+    let train = [item.rows[0],item.rows[1],item.rows[2]]
+    for step in range(9) {
+        let decision = transition(test_rows(train,"hybrid",lf,cr))
+        let reason = decision.review.reason
+        let status = record+[str(step),decision.action,reason]
+        if decision.action == "RETAIN_LOCAL" {
+            if n == 3 { return status+["UNTESTED"] }
+            for i in range(3,n) {
+                let row = item.rows[i]
+                if feature_trace(decision.review.composition.terms,row[0],0,false) != row[2] {
+                    return status+["WRONG"]
+                }
+            }
+            return status+["TRACE_MATCH"]
+        }
+        if reason != "NEED_EXPERIMENT" { return status+["NO_PROGRAM"] }
+        if step == 8 { return status+["BUDGET"] }
+        let question = decision.review.observations[0]
+        for i in range(3,n) {
+            if item.rows[i][0] == question.a { return status+["RESERVED"] }
+        }
+        let value = numeric_label(id,question.a)
+        if len(value) == 0 { return status+["DOMAIN"] }
+        train = train+[[question.a,question.b,value[0]]]
+    }
+}
+for item in agent_input.cases {
+    print(join(",",literal_trial(item,agent_input.lf,agent_input.cr)))
+}

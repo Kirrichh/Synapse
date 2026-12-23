@@ -1,0 +1,60 @@
+// Compose this fixture and one test with the policy definitions, leaving
+// out only the STDIO entry expression. Feedback below is synthetic.
+fn test_memory() {
+    return {"schema":"syn-agent.memory/v3","namespace":"hybrid","clock":0,"round":0,"weights":[0]*8,"policy_weights":[],"facts":[],"traces":[],"episodes":[],"samples":[],"forgotten":[]}
+}
+fn test_event(id) {
+    return {"invocation_id":id,"task_sha256":id*64,"proposal_sha256":id*64,"step":0}
+}
+fn test_label(id) {
+    return {"namespace":"hybrid","task":id*64,"proposal":id*64,"source":id*64,"decision":id+":0","infra":false,"oracle":true,"terminal":"FULL","c1":"GOLD_APPLIED_WITH_EVIDENCE"}
+}
+fn test_teach(memo,id,terms) {
+    let review = public_review()
+    review.list_stage = {"schema":"list.feature/v1","terms":terms}
+    let saved = remember_decision(memo,test_event(id),[1,1,1,0,1,0,0,0],0,"SUBMIT",review)
+    return receive_feedback(saved,test_label(id))
+}
+fn test_parents() {
+    let a = test_teach(test_memory(),"a",[[1,[0,-1,"raw",1]],[1,[0,-1,"abs",1]]])
+    let b = test_teach(a,"b",[[-1,[0,-1,"raw",1]],[1,[0,-1,"abs",1]]])
+    check_memory(b,"hybrid")
+    return b
+}
+fn answer(xs,b,k) {
+    let y = b
+    for i in range(len(xs)) {
+        let x = xs[i]
+        y = y+x*x
+        if i >= 2 {
+            let d = x-xs[i-2]
+            y = y+k*d+abs(d)
+        }
+    }
+    return y
+}
+fn test_lesson(k) {
+    let rows = []
+    for xs in [[-2,0,3,-1],[2,4,0],[-3,1,2],[1,1,-1],[1,0,-1,2,1],[0,1,2,-2,0,0,1],[0,0,-2,1,1],[-1,-1,2,0,1,-1]] {
+        rows = rows+[[xs,0,answer(xs,0,k)]]
+    }
+    for pair in [[feature_check(),1],[stress_check(),-2]] {
+        rows = rows+[[pair[0],pair[1],answer(pair[0],pair[1],k)]]
+    }
+    return {"strategy":"hybrid","scan":false,"rows":rows}
+}
+fn test_request(statement,source,lf,cr) {
+    let path = "src/calc.py"
+    let task = {"statement":statement,"repository_revision":"example","allowed_scope":[path],"effects":[{"kind":"PATH_MODIFIED","subject_path":path,"disposition":"EXPECTED"}]}
+    let material = {"role":"REFERENCE","revision":"example","applicability":"UNASSESSED","text":source,"path":path}
+    let event = {"kind":"BEGIN","step":0,"invocation_id":"test","task_sha256":"c"*64}
+    return {"schema":"syn-agent.transition/v2","mode":"LOCAL","namespace":"hybrid","memory":test_parents(),"commands":[],"feedback":[],"procedures":[],"explore_every":0,"max_calls":3,"task":task,"sources":[material],"text_format":{"line_feed":lf,"carriage_return":cr},"event":event}
+}
+fn test_rows(rows,strategy,lf,cr) {
+    let source = "# syn-list output"+lf
+    for row in rows {
+        source = source+"# case: "+replace(str(row[0])," ","")+" | "+str(row[1])+" | "+str(row[2])+lf
+    }
+    source = source+"# end-list"+lf+"def output(a, b):"+lf+"    raise NotImplementedError"+lf+lf
+    return test_request("Implement output in src/calc.py from "+strategy+" feature operations.",source,lf,cr)
+}

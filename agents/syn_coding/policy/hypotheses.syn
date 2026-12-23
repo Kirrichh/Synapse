@@ -1,0 +1,190 @@
+fn live_lesson(row, memo) {
+    if row.label < 0 { return false }
+    for trace in memo.traces { if trace.key == row.task { return false } }
+    return true
+}
+fn independent_lesson(x, y) {
+    return x.task != y.task and x.proposal != y.proposal and x.source != y.source
+}
+// Each level doubles the maximum degree. Two depth-three polynomials
+// agree identically iff they agree on the 9 x 9 grid (root bound twice).
+// Example values precede that grid so they cannot replace any witness.
+fn search_points(examples) {
+    let points = examples
+    for a in range(9) {
+        for b in range(9) { points = points + [[a,b]] }
+    }
+    return points
+}
+// Group by full vectors, then code length, then insertion order. Retain
+// all decompositions separately for semantic fragment discovery.
+fn depth_two(terms) {
+    let structures = []
+    let order = []
+    for left in terms {
+        for right in terms {
+            for op in ["+","-","*"] {
+                if op == "-" or left.code <= right.code {
+                    let term = join_term(op,left,right)
+                    if op == "*" and left.code == "1" { term.code = right.code }
+                    if op == "*" and right.code == "1" { term.code = left.code }
+                    order = order + [[term.values,len(term.code),len(structures)]]
+                    structures = structures + [{"term":term,"branches":[left.node,right.node]}]
+                }
+            }
+        }
+    }
+    let pool = []
+    let last = []
+    for entry in sorted(order) {
+        if entry[0] != last {
+            last = entry[0]
+            pool = pool + [structures[entry[2]].term]
+        }
+    }
+    return {"pool":pool,"structures":structures}
+}
+// Reconstruct a validated source in canonical slot order. Keep only
+// equivalent decompositions no larger than the original. Never admit
+// one source twice merely because it has multiple representations.
+fn semantic_nodes(tree, terms, structures) {
+    let left = poly_branch(tree[1],terms)
+    let right = poly_branch(tree[2],terms)
+    let original = join_term(tree[0],left,right)
+    let nodes = []
+    for choice in structures {
+        if choice.term.values == original.values and len(choice.term.code) <= len(original.code) {
+            for branch in choice.branches {
+                let node = shared_node([branch[0],poly_slot(branch[1],"a"),poly_slot(branch[2],"a")])
+                if len(node) > 0 and not has(nodes,node) { nodes = nodes + [node] }
+            }
+        }
+    }
+    return nodes
+}
+// For a fixed example, a +, - or * root fixes the required value of
+// the right child. Sort the requirements together with the actual
+// values. A zero product has a zero factor, which can be put on the right.
+fn root_index(pool, pivot, label) {
+    let entries = []
+    for i in range(len(pool)) {
+        let v = pool[i].values[pivot]
+        entries = entries + [[v,0,i,""],[label-v,1,i,"+"],[v-label,1,i,"-"]]
+        if label == 0 {
+            entries = entries + [[0,1,i,"*"]]
+        } else {
+            if v != 0 {
+                if label % v == 0 {
+                    // Both the dividend and any nonzero integral quotient
+                    // have magnitude <= 256, so this conversion is exact.
+                    entries = entries + [[int(label / v),1,i,"*"]]
+                }
+            }
+        }
+    }
+    return sorted(entries)
+}
+// A partial search may justify a question but never a solution. Every
+// depth-three expression on 0..2 has magnitude <= 2^8. This guarantee
+// covers even the candidates not visited before the materialization cap.
+fn partial_probe(terms, start) {
+    if start >= 8 { return {"reason":"EXAMPLE_LIMIT","observations":[]} }
+    let first = terms[0]
+    for x in [2,1,0] {
+        for y in [2,1,0] {
+            let at = start + 9 * x + y
+            for other in terms {
+                if first.values[at] != other.values[at] {
+                    let ask = {"kind":"next_experiment","a":x,"b":y,"partial":true}
+                    let pair = {"kind":"counterexample","a":x,"b":y,"first":first.code,"second":other.code,"first_value":first.values[at],"second_value":other.values[at],"partial":true}
+                    return {"reason":"NEED_EXPERIMENT","observations":[ask,pair]}
+                }
+            }
+        }
+    }
+    return {"reason":"WIDE_SEARCH_LIMIT","observations":[]}
+}
+fn wide_fits(examples, pool) {
+    let pivot = 0
+    for i in range(len(examples)) {
+        if abs(examples[i][2]) > abs(examples[pivot][2]) { pivot = i }
+    }
+    let entries = root_index(pool,pivot,examples[pivot][2])
+    let previous = []
+    let bucket = []
+    let terms = []
+    let order = []
+    for entry in entries {
+        if previous != entry[0] {
+            previous = entry[0]
+            bucket = []
+        }
+        if entry[1] == 0 {
+            bucket = bucket + [pool[entry[2]]]
+        } else {
+            let left = pool[entry[2]]
+            let op = entry[3]
+            for right in bucket {
+                if poly_matches(op,left.values,right.values,examples) {
+                    let candidate = join_term(op,left,right)
+                    if op == "*" and left.code == "1" { candidate.code = right.code }
+                    if op == "*" and right.code == "1" { candidate.code = left.code }
+                    order = order + [[candidate.values,len(candidate.code),len(terms)]]
+                    terms = terms + [candidate]
+                    // Never accept a singleton on a truncated search.
+                    if len(terms) >= 2048 { return {"complete":false,"refusal":partial_probe(terms,len(examples))} }
+                }
+            }
+        }
+    }
+    let fits = []
+    let last = []
+    for entry in sorted(order) {
+        if last != entry[0] {
+            last = entry[0]
+            fits = fits + [{"term":terms[entry[2]]}]
+        }
+    }
+    return {"complete":true,"fits":fits}
+}
+fn challenge(examples, points, pool, preferred) {
+    let search = wide_fits(examples,pool)
+    if not search.complete { return search.refusal }
+    let fits = search.fits
+    if len(fits) == 0 { return {"reason":"NO_WIDE_FIT","observations":[]} }
+    let first = fits[0].term
+    if len(preferred) > 0 { first = preferred }
+    if len(fits) == 1 {
+        assert first.values == fits[0].term.values, "narrow solution outside full grammar"
+        let proof = {"kind":"depth_three_unique","intermediates":len(pool),"expression":first.code}
+        return {"reason":"LOCAL_WIDE_SYNTHESIS","expression":first.code,"observations":[proof],"pattern":{}}
+    }
+    let result = next_probe(fits,points,len(examples))
+    // Preserve a concrete conflicting pair even when the input or
+    // example budget prevents another question.
+    let index = len(examples)
+    if result.reason == "NEED_EXPERIMENT" {
+        let request = result.observations[0]
+        index = index + 9 * request.a + request.b
+    } else {
+        let other = fits[0].term
+        if other.values == first.values { other = fits[1].term }
+        while first.values[index] == other.values[index] { index = index + 1 }
+    }
+    let shorter = 10000
+    let best = {}
+    for f in fits {
+        if f.term.values[index] != first.values[index] and len(f.term.code) < shorter {
+            shorter = len(f.term.code)
+            best = {"kind":"counterexample","a":points[index][0],"b":points[index][1],"first":first.code,"second":f.term.code,"first_value":first.values[index],"second_value":f.term.values[index],"hypotheses":len(fits)}
+        }
+    }
+    assert len(best) > 0, "missing counterexample"
+    result.observations = result.observations + [best]
+    return result
+}
+fn wide_search(examples) {
+    let points = search_points(examples)
+    let catalogue = depth_two(poly_terms(points))
+    return challenge(examples,points,catalogue.pool,{})
+}

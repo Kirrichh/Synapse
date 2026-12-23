@@ -1,0 +1,9 @@
+// LOCAL entry coverage, not pass@1. No solutions, test code or task IDs
+// are included in transition input. Each prompt gets fresh private history.
+// openai/human-eval data/HumanEval.jsonl.gz blob 998d25196e17af24daf9b6cb3a975fe752528e46
+// gzip -dc HumanEval.jsonl.gz | jq -sc '{agent_input:{lf:"\n",cr:"\r",cases:map({id:.task_id,prompt:.prompt})}}'
+for item in agent_input.cases {
+    let raw = test_request(item.prompt,item.prompt,agent_input.lf,agent_input.cr)
+    let decision = transition(raw)
+    print(join(",",[item.id,decision.action,decision.review.reason,str(len(decision.candidate.diff_text))]))
+}

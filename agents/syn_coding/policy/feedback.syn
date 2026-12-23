@@ -1,0 +1,178 @@
+fn receive_feedback(memo, feedback) {
+    assert feedback.namespace == memo.namespace, "foreign feedback namespace"
+    valid_hash(feedback.source)
+    valid_hash(feedback.task)
+    valid_hash(feedback.proposal)
+    assert type(feedback.infra) == "bool", "feedback infrastructure type"
+    // A check can reject the candidate before the independent oracle runs.
+    // The operator retains that decision with no verdict or training label.
+    if feedback.oracle == null {
+        assert feedback.c1 == "GOLD_NO_CANDIDATE" or feedback.infra, "missing verdict"
+        return memo
+    }
+    assert type(feedback.oracle) == "bool", "feedback observation types"
+    if has(memo.forgotten,feedback.task) { return memo }
+    // The operator transport exports only a record bound by canonical resume.
+    // The model cannot submit feedback or assign itself a verified outcome.
+    let label = 0
+    if feedback.terminal == "FULL" and feedback.c1 == "GOLD_APPLIED_WITH_EVIDENCE" and feedback.oracle == true and feedback.infra == false { label = 1 }
+    if feedback.infra == false and feedback.oracle == false and feedback.c1 == "GOLD_ORACLE_UNRESOLVED" { label = -1 }
+    for sample in memo.samples {
+        if sample.id == feedback.source {
+            assert sample.task == feedback.task and sample.proposal == feedback.proposal and sample.label == label, "training evidence reused with different outcome"
+            return memo
+        }
+    }
+    if label == 0 { return memo }
+    let matches = []
+    for episode in memo.episodes {
+        let selected = true
+        if has(feedback,"decision") { selected = episode.id == feedback.decision }
+        if selected and episode.task == feedback.task and episode.proposal == feedback.proposal and episode.outcome == "PROPOSED" and episode.decision == "SUBMIT" {
+            matches = matches + [episode]
+        }
+    }
+    assert len(matches) == 1, "feedback has no unambiguous submitted episode"
+    let episode = item(matches,0)
+    // A forget removes dependent episodes as well. A delayed observation may
+    // not recreate a removed learning basis through a different task key.
+    assert not has(memo.forgotten,episode.fact_key), "forgotten feedback basis"
+    episode.outcome = "VERIFIED_SUCCESS"
+    if label == -1 { episode.outcome = "VERIFIED_FAILURE" }
+    episode.source = feedback.source
+    assert len(memo.samples) < 128, "learning capacity; explicit forgetting required"
+    let observation = {"id":feedback.source,"task":feedback.task,"proposal":feedback.proposal,"features":episode.features,"label":label,"source":feedback.source, "procedure":episode.procedure,"contract":episode.contract,"fact_key":episode.fact_key,"fact_id":episode.fact_id}
+    if has(episode,"rule") {
+        assert has(feedback,"decision"), "source lesson requires a decision-bound observation"
+        observation.rule = episode.rule
+    }
+    if has(episode,"pattern") {
+        assert has(feedback,"decision"), "pattern needs bound feedback"
+        observation.pattern = episode.pattern
+    }
+    if has(episode,"list_stage") {
+        assert has(feedback,"decision"), "list stage needs bound feedback"
+        observation.list_stage = episode.list_stage
+    }
+    if has(episode,"composition") {
+        assert has(feedback,"decision"), "composition needs bound feedback"
+        observation.composition = episode.composition
+    }
+    if has(episode,"recipe") {
+        assert has(feedback,"decision"), "recipe needs bound feedback"
+        observation.recipe = episode.recipe
+    }
+    if has(episode,"basis_keys") { observation.basis_keys = episode.basis_keys }
+    memo.samples = memo.samples + [observation]
+    memo.weights = train(memo.samples)
+    memo.policy_weights = policy_weights(memo.samples)
+    return memo
+}
+fn remember_decision(memo, event, vector, estimate, status, review) {
+    if has(memo.forgotten,event.task_sha256) { return memo }
+    let identity = event.invocation_id + ":" + str(event.step)
+    for episode in memo.episodes { assert episode.id != identity, "decision already processed" }
+    // Working episodes are bounded; the authoritative history stays in Synapse.
+    let kept = []
+    let i = 0
+    for episode in memo.episodes {
+        if len(memo.episodes) < 64 or i > 0 { kept = kept + [episode] } else {
+            memo.clock = memo.clock + 1
+            memo = retain_effect(memo,episode.task,episode.outcome == "VERIFIED_SUCCESS",episode.outcome == "VERIFIED_FAILURE",episode.outcome == "PROPOSED")
+        }
+        i = i + 1
+    }
+    memo.clock = memo.clock + 1
+    let episode = {"id":identity,"task":event.task_sha256,"proposal":event.proposal_sha256, "features":vector,"score":estimate,"decision":status,"outcome":"PROPOSED","source":"","tick":memo.clock, "procedure":review.procedure,"contract":review.contract,"fact_key":review.fact_key,"fact_id":review.fact_id}
+    if has(review,"list_stage") { episode.list_stage = review.list_stage }
+    if has(review,"composition") { episode.composition = review.composition }
+    if has(review,"recipe") { episode.recipe = review.recipe }
+    if has(review,"pattern") { episode.pattern = review.pattern }
+    if has(review,"rule") { episode.rule = review.rule }
+    if has(review,"basis_keys") { episode.basis_keys = review.basis_keys }
+    memo.episodes = kept + [episode]
+    return memo
+}
+
+// Review procedures own local decision semantics only. Their result never
+// rewrites the model's proposal or extends the broker's public conversation.
+fn check_selection(record, forgotten) {
+    validate_rule(record,forgotten)
+    check_pattern(record)
+    check_recipe(record)
+    check_list_stage(record)
+    check_composition(record)
+    assert type(record.procedure) == "str" and len(record.procedure) > 0 and len(record.procedure) <= 64, "procedure identity"
+    if has(record,"basis_keys") {
+        assert record.procedure == "public" and type(record.basis_keys) == "list" and len(record.basis_keys) > 0 and len(record.basis_keys) <= 8, "composed review basis"
+        let seen = []
+        for key in record.basis_keys {
+            assert type(key) == "str" and len(key) > 0 and len(key) <= 128 and not has(forgotten,key) and not has(seen,key), "invalid composed basis key"
+            seen = seen + [key]
+        }
+    }
+    if record.procedure == "public" {
+        assert record.contract == "" and record.fact_key == "" and record.fact_id == "", "public review has no memory basis"
+    } else {
+        valid_hash(record.contract)
+        assert type(record.fact_key) == "str" and len(record.fact_key) > 0 and len(record.fact_key) <= 128, "review fact key"
+        assert type(record.fact_id) == "str" and len(record.fact_id) > 0 and len(record.fact_id) <= 128, "review fact identity"
+        assert not has(forgotten,record.fact_key), "forgotten review basis restored"
+    }
+}
+fn policy_weights(samples) {
+    let result = []
+    for sample in samples {
+        if sample.procedure != "public" {
+            let found = false
+            for row in result {
+                if row.contract == sample.contract and row.fact_id == sample.fact_id {
+                    assert row.procedure == sample.procedure and row.fact_key == sample.fact_key, "review basis identity collision"
+                    let updated = []
+                    let i = 0
+                    for weight in row.weights {
+                        updated = updated + [weight + sample.label * item(sample.features,i)]
+                        i = i + 1
+                    }
+                    row.weights = updated
+                    row.support = row.support + 1
+                    found = true
+                }
+            }
+            if not found {
+                let weights = []
+                for feature in sample.features { weights = weights + [sample.label * feature] }
+                result = result + [{"procedure":sample.procedure,"contract":sample.contract,"fact_key":sample.fact_key,"fact_id":sample.fact_id,"weights":weights,"support":1}]
+            }
+        }
+    }
+    return result
+}
+fn upgrade_memory(memo) {
+    if memo.schema == "syn-agent.memory/v1" {
+        assert len(memo) == 8, "legacy memory shape"
+        memo.traces = []
+        memo.schema = "syn-agent.memory/v2"
+    }
+    if memo.schema == "syn-agent.memory/v2" {
+        assert len(memo) == 9, "legacy memory shape"
+        for episode in memo.episodes {
+            assert len(episode) == 9, "legacy episode shape"
+            episode.procedure = "public"
+            episode.contract = ""
+            episode.fact_key = ""
+            episode.fact_id = ""
+        }
+        for sample in memo.samples {
+            assert len(sample) == 6, "legacy sample shape"
+            sample.procedure = "public"
+            sample.contract = ""
+            sample.fact_key = ""
+            sample.fact_id = ""
+        }
+        memo.round = 0
+        memo.policy_weights = []
+        memo.schema = "syn-agent.memory/v3"
+    }
+    return memo
+}

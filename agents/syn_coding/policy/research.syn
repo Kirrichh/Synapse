@@ -1,0 +1,139 @@
+fn investigate(lesson,memo,target) {
+    let labels = []
+    let design = []
+    let rows = working_rows(lesson)
+    let room = 18-len(rows)
+    if room < 0 { return lag_failure("EXAMPLE_LIMIT") }
+    let space = feature_space()
+    for row in rows {
+        labels = labels + [row[2]-row[1]]
+        design = design + [feature_row(space,row[0])]
+    }
+    let columns = transpose(design)
+    let basis = signed_basis(space,columns)
+    let depth = 2
+    let history = teachers(memo,target)
+    if lesson.strategy == "hybrid" { return hybrid_search(lesson,history,basis,labels,space,memo,target,room) }
+    let parents = []
+    let local = {"count":0,"first":[]}
+    let hybrid = lesson.strategy == "adaptive" or lesson.strategy == "expanding"
+    let expand = lesson.strategy == "expanding"
+    if has(["composed","adaptive","expanding"],lesson.strategy) {
+        depth = 3
+        parents = anchors(history)
+        if len(parents) == 0 { return lag_failure("NO_SHARED_ABSTRACTION") }
+        let programs = []
+        if hybrid {
+            programs = operation_programs(memo,target,parents,history)
+            basis = guide_operations(basis,programs,labels)
+        }
+        local = local_family(basis,labels,parents,hybrid)
+        local.guide.training_programs = len(programs)
+        if local.count == 0 and not expand { return lag_failure("NO_COMPOSITION_FIT") }
+    }
+    let pool = inventory(basis,labels,depth,expand and local.count == 0)
+    if pool.size == 0 { return lag_failure("NO_GLOBAL_FIT") }
+    if depth == 2 { local.count = pool.size }
+    let coverage = {"survivors":pool.size,"local":local.count,"outside":pool.size-local.count,"horizon":0}
+    let contrast = []
+    if hybrid {
+        let inherited = local.count
+        if local.count > 0 and pool.size > local.count {
+            let scope = inherited_scope(pool,local.plans)
+            inherited = scope.count
+            contrast = scope.rival
+        }
+        assert inherited >= local.count and inherited <= pool.size, "invalid inherited coverage"
+        local.guide.inherited = inherited
+        local.guide.beyond = pool.size-inherited
+    }
+    let choices = witnesses(pool)
+    let terms = choices[0]
+    if len(local.first) > 0 { terms = local.first }
+    if len(pool.proposal) > 0 { terms = pool.proposal }
+    if hybrid { local.guide.proposal = terms }
+    if pool.size > 1 {
+        let rival = choices[0]
+        if terms == rival { rival = choices[1] }
+        if len(contrast) > 0 { rival = contrast }
+        let question = design_question(lesson,pool,terms,rival,history,coverage,room)
+        if hybrid and question.reason == "NEED_EXPERIMENT" {
+            let obs = question.observations[0]
+            obs.synthesis = local.guide
+        }
+        return question
+    }
+    assert terms == choices[0], "proposal disagrees with unique global fit"
+    if depth == 3 and len(terms) != 3 { return lag_failure("SIMPLER_FEATURE") }
+    if quarantined(memo,terms) { return lag_failure("FEATURE_QUARANTINED") }
+    assert feature_consistent(terms,rows,false), "inventory disagreement"
+    let validation_result = validate_controls(lesson,terms,true)
+    if validation_result.reason == "NEED_EXPERIMENT" {
+        let pending = validation_result.observations[0]
+        pending.coverage = coverage
+        if hybrid { pending.synthesis = local.guide }
+    }
+    if validation_result.reason != "" { return validation_result }
+    let obs = {"kind":"feature_synthesis","terms":terms,"coverage":coverage}
+    if hybrid { obs.synthesis = local.guide }
+    let result = {"reason":"LOCAL_FEATURE_SYNTHESIS","observations":[obs],"features":terms}
+    if depth == 2 {
+        result.list_stage = {"schema":"list.feature/v1","terms":terms}
+        return result
+    }
+    let version = family_version(terms,parents[0].list_stage.terms,parents[1].list_stage.terms)
+    result.reason = "LOCAL_FEATURE_COMPOSITION"
+    if version == "list.composition/v3" {
+        assert expand and local.count == 0, "unauthorized expansion"
+        result.reason = "LOCAL_EXPANDED_COMPOSITION"
+    }
+    result.keys = [parents[0].task,parents[1].task]
+    obs.evidence_refs = [parents[0].source,parents[1].source]
+    result.composition = {"schema":version,"terms":terms,"parents":obs.evidence_refs}
+    return result
+}
+
+// Private experience only. No pending or failed episode may train the
+// forecast. Reconstruct the examples so that erasure needs no cache purge.
+fn hybrid_replay(memo,target,parents) {
+    let history = []
+    let refs = [parents[0].source,parents[1].source]
+    for s in memo.samples {
+        if has(s,"composition") {
+            if s.composition.schema == "list.composition/v4" and s.composition.parents == refs and reusable_composition(s,memo,target) and not has(history,s.composition.terms) {
+                history = history+[s.composition.terms]
+                if len(history) == 8 { return history }
+            }
+        }
+    }
+    return history
+}
+fn hybrid_search(lesson,history,basis,labels,space,memo,target,room) {
+    let learned = induce_parameter(history,basis,labels,space)
+    if learned.reason != "" { return lag_failure(learned.reason) }
+    let parents = learned.parents
+    let a = parents[0]
+    let b = parents[1]
+    // Global enumeration can veto a local result. It cannot supply a
+    // missing derivation. Neither controls nor scores remove rivals.
+    let pool = inventory(basis,labels,3,false)
+    let coverage = {"survivors":pool.size,"local":learned.family.size,"outside":pool.size-learned.family.size,"horizon":0}
+    assert coverage.outside >= 0, "family must be a subset of the grammar"
+    if pool.size > 1 {
+        let replay = hybrid_replay(memo,target,parents)
+        if learned.family.size > 1 {
+            let guided = guide_operations(basis,[a.list_stage.terms,b.list_stage.terms]+replay,labels)
+            learned.family = parameter_pool(guided,labels,learned.pairs)
+        }
+        return hybrid_question(lesson,pool,learned,replay,coverage,room)
+    }
+    let terms = learned.family.proposal
+    assert terms == witnesses(pool)[0] and feature_consistent(terms,working_rows(lesson),false), "parameter search disagreement"
+    if quarantined(memo,terms) { return lag_failure("FEATURE_QUARANTINED") }
+    let validation_result = validate_controls(lesson,terms,true)
+    if validation_result.reason != "" { return validation_result }
+    let refs = [a.source,b.source]
+    let obs = {"kind":"feature_synthesis","terms":terms,"shape":learned.shape,"evidence_refs":refs,"coverage":coverage}
+    let composition = {"schema":"list.composition/v4","terms":terms,"parents":refs}
+    return {"reason":"LOCAL_HYBRID_SYNTHESIS","observations":[obs],"features":terms,"keys":[a.task,b.task],"composition":composition}
+}

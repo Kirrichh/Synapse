@@ -1,0 +1,177 @@
+fn operation_logit(basis,id,labels) {
+    let x = operation_input(basis.atoms[id],basis.vectors[id],labels)
+    return dot(basis.learner.output,operation_hidden(basis.learner,x))
+}
+fn guide_operations(basis,programs,labels) {
+    basis.learner = operation_network(basis,programs)
+    let scores = [0]
+    let ranked = []
+    for id in range(1,len(basis.atoms)) {
+        let logit = operation_logit(basis,id,labels)
+        scores = scores + [logit]
+        ranked = ranked + [[0-logit,id]]
+    }
+    let order = []
+    for entry in sorted(ranked) { order = order + [entry[1]] }
+    basis.scores = scores
+    basis.order = order
+    return basis
+}
+
+// Preserving both gains is the first search tier. Within each tier the
+// learned score selects the parent, the free slot and its proposed gain.
+// All choices remain reachable when a high score fails the residual check.
+fn family_rank(basis,labels,parent,slot,a,b) {
+    let score = 0
+    if has(basis,"learner") {
+        // Score the pair in context. Each term is also predicted after
+        // removing its sibling from the working target.
+        score = basis.scores[a]+basis.scores[b]
+        score = score+operation_logit(basis,a,vsub(labels,basis.vectors[b]))
+        score = score+operation_logit(basis,b,vsub(labels,basis.vectors[a]))
+    }
+    return [int(slot >= 0),-score,parent,slot,a,b]
+}
+fn family_order(basis,labels,parents,flexible) {
+    let plans = []
+    for i in range(len(parents)) {
+        let pair = parents[i].list_stage.terms
+        let a = action_id(basis,pair[0])
+        let b = action_id(basis,pair[1])
+        plans = plans + [family_rank(basis,labels,i,-1,a,b)]
+        if flexible {
+            for offset in range(4) {
+                let left = basis.starts[a]+offset
+                let right = basis.starts[b]+offset
+                if left != a { plans = plans + [family_rank(basis,labels,i,0,left,b)] }
+                if right != b { plans = plans + [family_rank(basis,labels,i,1,a,right)] }
+            }
+        }
+    }
+    return sorted(plans)
+}
+fn local_family(basis,labels,parents,flexible) {
+    let guide = {"first_trial":[],"first_change":[],"first_fit_at":0,"slot":-1,"tested":0}
+    let first = []
+    let count = 0
+    let selected = []
+    let plans = family_order(basis,labels,parents,flexible)
+    for entry in plans {
+        let key = [entry[2],entry[3]]
+        // Complete the selected family for an exact local count. Repeated
+        // inherited gains already failed before entering the flexible tier.
+        if count == 0 or key == selected {
+            let a = entry[4]
+            let b = entry[5]
+            if entry[3] >= 0 and len(guide.first_change) == 0 {
+                guide.first_change = decode_terms(basis,[a,b])
+            }
+            let rem = vsub(vsub(labels,basis.vectors[a]),basis.vectors[b])
+            for id in basis.order {
+                if basis.starts[id] != basis.starts[a] and basis.starts[id] != basis.starts[b] {
+                    guide.tested = guide.tested+1
+                    if guide.tested == 1 { guide.first_trial = decode_terms(basis,sorted([a,b,id])) }
+                    if basis.vectors[id] == rem {
+                        count = count+1
+                        if count == 1 {
+                            selected = key
+                            guide.first_fit_at = guide.tested
+                            guide.slot = entry[3]
+                            first = decode_terms(basis,sorted([a,b,id]))
+                        }
+                    }
+                }
+            }
+        }
+    }
+    return {"count":count,"first":first,"guide":guide,"plans":plans}
+}
+
+// Infer one free coefficient. Both unary terms must have shared the same
+// input in each teacher. Preserve the transforms and the other coefficient.
+fn parameter_shape(a,b) {
+    if len(a) != 2 or len(b) != 2 { return [] }
+    let slot = -1
+    for i in [0,1] {
+        let f = a[i][1]
+        if f != b[i][1] or f[1] != -1 or f[3] != 1 or f[0] != a[0][1][0] { return [] }
+        if a[i][0] != b[i][0] {
+            if slot >= 0 { return [] }
+            slot = i
+        }
+    }
+    if slot < 0 { return [] }
+    return [slot,a[0][1][2],a[1][1][2],a[1-slot][0]]
+}
+fn parameter_pairs(shape,space) {
+    let result = []
+    for f in space {
+        if f[1] == -1 and f[2] == shape[1] and f[3] == 1 {
+            let g = [f[0],-1,shape[2],1]
+            if has(space,g) {
+                for k in [-2,-1,1,2] {
+                    let gains = [k,shape[3]]
+                    if shape[0] == 1 { gains = [shape[3],k] }
+                    result = result + [[[gains[0],f],[gains[1],g]]]
+                }
+            }
+        }
+    }
+    return result
+}
+fn parameter_origin(terms,a,b) {
+    let shape = parameter_shape(a,b)
+    if len(shape) == 0 { return false }
+    let pairs = parameter_pairs(shape,feature_space())
+    for pair in two_terms(terms) { if has(pairs,pair) { return true } }
+    return false
+}
+// Each pair binds both terms to one input. Distinct bindings have disjoint
+// descriptors, so a triple has at most one derivation in this family.
+fn parameter_pool(basis,labels,pairs) {
+    let blocks = []
+    let size = 0
+    let best = []
+    for pair in pairs {
+        let a = action_id(basis,pair[0])
+        let b = action_id(basis,pair[1])
+        let residual = vsub(vsub(labels,basis.vectors[a]),basis.vectors[b])
+        let ids = []
+        for id in basis.order {
+            if basis.starts[id] != basis.starts[a] and basis.starts[id] != basis.starts[b] and basis.vectors[id] == residual {
+                ids = ids + [id]
+                let rank = [0-basis.scores[a]-basis.scores[b]-basis.scores[id],a,b,id]
+                if len(best) == 0 or rank < best { best = rank }
+            }
+        }
+        if len(ids) > 0 {
+            size = size + len(ids)
+            blocks = blocks + [[ids,a,b]]
+        }
+    }
+    let proposal = []
+    if size > 0 { proposal = decode_terms(basis,sorted([best[1],best[2],best[3]])) }
+    return {"size":size,"blocks":blocks,"atoms":basis.atoms,"proposal":proposal}
+}
+fn induce_parameter(history,basis,labels,space) {
+    let seen = []
+    for i in range(len(history)) {
+        for j in range(i+1,len(history)) {
+            let a = history[i]
+            let b = history[j]
+            if independent_lesson(a,b) {
+                let shape = parameter_shape(a.list_stage.terms,b.list_stage.terms)
+                if len(shape) > 0 and not has(seen,shape) {
+                    seen = seen + [shape]
+                    let pairs = parameter_pairs(shape,space)
+                    let family = parameter_pool(basis,labels,pairs)
+                    if family.size > 0 {
+                        return {"reason":"","shape":shape,"pairs":pairs,"family":family,"parents":[a,b]}
+                    }
+                }
+            }
+        }
+    }
+    if len(seen) == 0 { return {"reason":"NO_PARAMETER_TEMPLATE"} }
+    return {"reason":"NO_PARAMETER_FIT"}
+}

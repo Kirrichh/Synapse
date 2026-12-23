@@ -1,0 +1,82 @@
+// Signed list lessons have a fixed data-only syntax. Parse only the exact
+// source and statement pair. Nothing in a case becomes executable text.
+fn sequence_data(token, limit, bound) {
+    if not starts_with(token,"[") or not ends_with(token,"]") { return {"ok":false} }
+    if token == "[]" { return {"ok":true,"value":[]} }
+    let parts = split(substring(token,1,len(token)-1),",")
+    if len(parts) > limit { return {"ok":false} }
+    let values = []
+    for part in parts {
+        let n = bounded_study_number(part,bound)
+        if not n.ok or str(n.value) != part { return {"ok":false} }
+        values = values + [n.value]
+    }
+    return {"ok":true,"value":values}
+}
+fn list_lesson(text, statement, path, lf) {
+    let bad = {"ok":false}
+    let lines = split(text,lf)
+    if len(lines) < 9 or len(lines) > 26 { return bad }
+    let name = substring(lines[0],11)
+    if len(name) < 3 or len(name) > 64 { return bad }
+    if name[0] < "a" or name[0] > "z" { return bad }
+    for c in name {
+        if not ((c >= "a" and c <= "z") or (c >= "0" and c <= "9") or c == "_") { return bad }
+    }
+    if has(["type","int","list","def","try","class","pass","global","import","from","return","with","for","while","else","elif","and","not","del","except","finally","yield","continue","break","raise","assert","async","await","lambda","nonlocal"],name) { return bad }
+    let prefix = "Implement " + name + " in " + path
+    let transfer = statement == prefix + " from verified list stages."
+    let recall = statement == prefix + " from verified lag operations."
+    let infer = statement == prefix + " from signed lag examples."
+    let discover = statement == prefix + " from generated feature examples."
+    let scan = statement == prefix + " from verified feature operations."
+    let strategy = ""
+    for choice in ["audited","ranked","composed","adaptive","expanding","hybrid"] {
+        if statement == prefix + " from " + choice + " feature operations." { strategy = choice }
+    }
+    if strategy != "" { discover = true }
+    if not discover and not scan and not recall and not infer and not transfer and statement != prefix + " from signed list examples." { return bad }
+    let end = len(lines)-5
+    if lines[end] != "# end-list" or lines[end+1] != "def " + name + "(a, b):" or lines[end+2] != "    raise NotImplementedError" or lines[end+3] != "" or lines[end+4] != "" { return bad }
+    let rows = []
+    let seen = []
+    let kind = ""
+    for i in range(1,end) {
+        let bound = 120
+        if discover or scan { bound = 192 }
+        if not starts_with(lines[i],"# case: ") or len(lines[i]) > bound { return bad }
+        let fields = split(substring(lines[i],8)," | ")
+        if len(fields) != 3 { return bad }
+        let limit = 8
+        if recall or (not transfer and not starts_with(fields[2],"[")) { limit = 12 }
+        let legacy = not discover and not scan
+        if discover or scan or (limit == 12 and not infer and not recall) { limit = 16 }
+        if strategy != "" or scan { limit = 17 }
+        let xs = sequence_data(fields[0],limit,256)
+        let seed = study_number(fields[1])
+        if not xs.ok or not seed.ok or str(seed.value) != fields[1] { return bad }
+        if len(xs.value) == 17 and (xs.value != stress_check() or seed.value != -2) { return bad }
+        if legacy and len(xs.value) > 12 and (xs.value != feature_check() or seed.value != 1) { return bad }
+        if (strategy != "" or scan) and xs.value == feature_check() and seed.value != 1 { return bad }
+        // Only the fixed stress signal needs a wider label range. Its
+        // three largest absolute columns are 79, 57, 31 at gain two.
+        let label_bound = 256
+        if len(xs.value) == 17 { label_bound = 336 }
+        let key = [xs.value,seed.value]
+        if has(seen,key) { return bad }
+        seen = seen + [key]
+        let label = {}
+        if starts_with(fields[2],"[") { label = sequence_data(fields[2],limit,label_bound) } else {
+            label = bounded_study_number(fields[2],label_bound)
+            if str(label.value) != fields[2] { return bad }
+        }
+        if not label.ok { return bad }
+        if kind != "" and kind != type(label.value) { return bad }
+        kind = type(label.value)
+        rows = rows + [[xs.value,seed.value,label.value]]
+    }
+    if (recall or scan) and kind != "list" or (infer or discover) and kind != "int" { return bad }
+    if (scan or discover) and name == "abs" { return bad }
+    if len(rows) > 8 and (transfer or (kind == "list" and not recall and not scan)) { return bad }
+    return {"ok":true,"name":name,"transfer":transfer,"rows":rows,"kind":kind,"recall":recall,"infer":infer,"discover":discover,"scan":scan,"strategy":strategy}
+}

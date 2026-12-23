@@ -1,0 +1,116 @@
+// Only combine independently applicable edits for distinct required paths.
+// A whole-patch verdict cannot be attributed to an individual procedure.
+fn compose_local(expected_paths, fragments, empty) {
+    if len(expected_paths) < 2 { return empty }
+    let edits = []
+    let patch = ""
+    let basis_keys = []
+    for path in sorted(expected_paths) {
+        let found = false
+        let chosen = {}
+        for fragment in fragments {
+            if fragment.edit.path == path {
+                if found {
+                    if fragment.edit != chosen.edit {
+                        empty.reason = "AMBIGUOUS_COMPOSED_EDIT"
+                        return empty
+                    }
+                }
+                if not has(basis_keys,fragment.fact_key) { basis_keys = basis_keys + [fragment.fact_key] }
+                if not found {
+                    chosen = fragment
+                    found = true
+                }
+            }
+        }
+        if not found { return empty }
+        edits = edits + [chosen.edit]
+        patch = patch + chosen.diff
+    }
+    let paths = sorted(expected_paths)
+    let review = public_review()
+    review.basis_keys = sorted(basis_keys)
+    return {"action":"RETAIN_LOCAL","reason":"LOCAL_COMPOSED_PROCEDURES","review":review,"proposal":{"alternatives":[{"edits":edits}]}, "candidate":{"diff_text":patch,"touched_files":paths}}
+}
+fn plan_local(input, memo) {
+    let empty = {"action":"ABSTAIN","reason":"NO_SUPPORTED_PROCEDURE","review":public_review(),"proposal":{},"candidate":{"diff_text":"","touched_files":[]}}
+    let materials = source_materials(input)
+    let expected_paths = []
+    for effect in input.task.effects {
+        if effect.disposition == "EXPECTED" {
+            if effect.kind != "PATH_MODIFIED" or not path_in_scope(effect.subject_path,input.task.allowed_scope) {
+                empty.reason = "UNSUPPORTED_EFFECT"
+                return empty
+            }
+            if not has(expected_paths,effect.subject_path) {
+                expected_paths = expected_paths + [effect.subject_path]
+            }
+        }
+    }
+    let task_terms = terms(input.task.statement)
+    let choices = []
+    let plans = []
+    let fragments = []
+    let explore = false
+    if input.explore_every > 0 { explore = memo.round % input.explore_every == 0 }
+    for procedure in input.procedures {
+        if overlap(procedure.task_terms,task_terms) == len(procedure.task_terms) {
+            let recalled = recall(memo,{"key":procedure.memory_key,"text":"","as_of":0,"limit":1})
+            if recalled.status == "CONFLICT" or recalled.status == "REMINDER" {
+                empty.reason = "MEMORY_CONFLICT"
+                if recalled.status == "REMINDER" { empty.reason = "MEMORY_RECHECK_REQUIRED" }
+                return empty
+            }
+            if recalled.status == "FOUND" {
+                let fact = item(recalled.records,0)
+                let edits = []
+                let patch = ""
+                let paths = []
+                let ambiguous = false
+                for material in materials {
+                    if has(expected_paths,material.path) and ends_with(material.path,procedure.path_suffix) {
+                        let replaced = replace_unique(material.text,procedure.old,fact.value)
+                        if replaced.count > 1 { ambiguous = true }
+                        if replaced.count == 1 and replaced.text != material.text {
+                            assert len(replaced.text) <= 32768 and ends_with(replaced.text,input.text_format.line_feed) and not contains(replaced.text,input.text_format.carriage_return), "replacement text contract"
+                            let edit = {"path":material.path,"old":procedure.old,"new":fact.value}
+                            edits = edits + [edit]
+                            let diff = local_diff(material.path,material.text,replaced.text,input.text_format.line_feed)
+                            patch = patch + diff
+                            paths = paths + [material.path]
+                            let single = {"alternatives":[{"edits":[edit]}]}
+                            let basis = weighted_choice(memo,procedure,fact,features(single,input.task.statement))
+                            if explore or (basis.support > 0 and basis.score > 0) {
+                                fragments = fragments + [{"edit":edit,"diff":diff,"fact_key":fact.key}]
+                            }
+                        }
+                    }
+                }
+                if ambiguous {
+                    empty.reason = "AMBIGUOUS_OLD_TEXT"
+                    return empty
+                }
+                let complete = len(expected_paths) > 0
+                for expected in expected_paths { if not has(paths,expected) { complete = false } }
+                if len(edits) > 0 and complete {
+                    let proposal = {"alternatives":[{"edits":edits}]}
+                    let vector = features(proposal,input.task.statement)
+                    let review = weighted_choice(memo,procedure,fact,vector)
+                    choices = choices + [review]
+                    plans = plans + [{"review":review,"proposal":proposal,"candidate":{"diff_text":patch,"touched_files":paths}}]
+                }
+            }
+        }
+    }
+    let selected = rank_choices(memo,choices,input.explore_every)
+    for plan in plans {
+        if plan.review.procedure == selected.procedure {
+            return {"action":"RETAIN_LOCAL","reason":"LOCAL_PROCEDURE","review":selected,"proposal":plan.proposal,"candidate":plan.candidate}
+        }
+    }
+    if len(plans) == 0 {
+        if len(expected_paths) == 1 { return plan_study(input,materials,expected_paths,task_terms,empty,memo) }
+        return compose_local(expected_paths,fragments,empty)
+    }
+    return empty
+}

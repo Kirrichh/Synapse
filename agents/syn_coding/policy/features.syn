@@ -1,0 +1,170 @@
+// A feature uses a lag or a difference of two lags, optionally multiplied
+// by another atom, then wrapped and sampled at a fixed index stride.
+// Exclude duplicate products and transforms with identical semantics.
+fn feature_space() {
+    let space = []
+    for left in [0,3,4] {
+        let partners = [-1,left]
+        if left == 0 { partners = [-1,0,1,2] }
+        if left == 3 { partners = [-1,3,5] }
+        for right in partners {
+            space = space + [[left,right,"raw",1]]
+            if right == -1 { space = space + [[left,right,"abs",1]] }
+            if left != right { space = space + [[left,right,"neg",1]] }
+            if (right == -1 and left != 4) or (left == 0 and right == 1) {
+                for period in [2,3,4] { space = space + [[left,right,"raw",period]] }
+            }
+        }
+    }
+    return space
+}
+fn validate_feature_stage(s) {
+    assert len(s) == 2 and type(s.terms) == "list" and len(s.terms) >= 1 and len(s.terms) <= 2, "feature shape"
+    let space = feature_space()
+    let last = -1
+    for term in s.terms {
+        assert type(term) == "list" and len(term) == 2 and type(term[0]) == "int" and has([-2,-1,1,2],term[0]), "feature coefficient"
+        let f = term[1]
+        assert type(f) == "list" and len(f) == 4 and type(f[0]) == "int" and type(f[1]) == "int" and type(f[2]) == "str" and type(f[3]) == "int", "feature descriptor"
+        let pos = -1
+        for i in range(len(space)) { if f == space[i] { pos = i } }
+        assert pos > last, "unknown or unordered feature"
+        last = pos
+    }
+    return true
+}
+fn feature_start(f) {
+    let depth = [0,1,2,1,2,2]
+    let start = depth[f[0]]
+    if f[1] >= 0 and depth[f[1]] > start { start = depth[f[1]] }
+    return start
+}
+fn feature_atoms(xs,i) {
+    let x = xs[i]
+    let y = 0
+    let z = 0
+    if i > 0 { y = xs[i-1] }
+    if i > 1 { z = xs[i-2] }
+    return [x,y,z,x-y,x-z,y-z]
+}
+fn feature_step(f,values) {
+    let x = values[f[0]]
+    if f[1] >= 0 { x = x * values[f[1]] }
+    if f[2] == "abs" { return abs(x) }
+    if f[2] == "neg" { return int(x < 0) }
+    return x
+}
+fn feature_trace(terms,xs,b,scan) {
+    let acc = b
+    let values = []
+    for i in range(len(xs)) {
+        let atoms = feature_atoms(xs,i)
+        for t in terms {
+            if i >= feature_start(t[1]) and i % t[1][3] == 0 {
+                acc = acc + t[0]*feature_step(t[1],atoms)
+            }
+        }
+        if scan { values = values + [acc] }
+    }
+    if scan { return values }
+    return acc
+}
+fn feature_row(space,xs) {
+    let matrix = []
+    for i in range(len(xs)) { matrix = matrix + [feature_atoms(xs,i)] }
+    let values = []
+    for f in space {
+        let total = 0
+        let start = feature_start(f)
+        for i in range(len(xs)) {
+            if i >= start and i % f[3] == 0 { total = total + feature_step(f,matrix[i]) }
+        }
+        values = values + [total]
+    }
+    return values
+}
+// A join on full, exact vectors finds all one- and two-column fits.
+// Two distinct matches suffice to refute uniqueness and ask a question.
+fn feature_fits(space,columns,target) {
+    let entries = []
+    let fits = []
+    for i in range(len(space)) {
+        for k in [-2,-1,1,2] {
+            let v = scale(columns[i],k)
+            if v == target {
+                fits = fits + [[[k,space[i]]]]
+                if len(fits) == 2 { return fits }
+            }
+            entries = entries + [[v,0,i,k],[vsub(target,v),1,i,k]]
+        }
+    }
+    let group = []
+    let key = []
+    for entry in sorted(entries) {
+        if entry[0] != key {
+            key = entry[0]
+            group = []
+        }
+        if entry[1] == 0 { group = group + [entry] } else {
+            for other in group {
+                if other[2] < entry[2] {
+                    fits = fits + [[[other[3],space[other[2]]],[entry[3],space[entry[2]]]]]
+                    if len(fits) == 2 { return fits }
+                }
+            }
+        }
+    }
+    return fits
+}
+fn feature_check() { return [1,-1,0,1,1,0,-1,0,1,-1,1,0,0,-1,-1,1] }
+fn feature_question(rows,obs) {
+    if len(rows) >= 20 { return lag_failure("EXAMPLE_LIMIT") }
+    return {"reason":"NEED_EXPERIMENT","observations":[obs]}
+}
+fn signals() {
+    let result = []
+    for prefix in [[],[0],[0,0]] {
+        for suffix in [[1],[-1],[2],[1,1],[1,-1],[1,0,1],[1,0,-1],[1,-1,1],[1,2,-1],[-2,1,1]] {
+            result = result + [prefix+suffix]
+        }
+    }
+    return result
+}
+fn feature_separate(rows,first,second,scan) {
+    // These short signals at three offsets span the feature space.
+    for xs in signals() {
+        let x = feature_trace(first,xs,0,scan)
+        let y = feature_trace(second,xs,0,scan)
+        if x != y {
+            return feature_question(rows,{"kind":"feature_experiment","phase":"separate","a":xs,"b":0,"first":first,"first_value":x,"second":second,"second_value":y})
+        }
+    }
+    return lag_failure("UNSEPARATED_FEATURES")
+}
+fn feature_supported(memo,target,rows) {
+    let blocked = []
+    for s in memo.samples {
+        if has(s,"list_stage") and s.label < 0 { blocked = blocked + [s.list_stage] }
+    }
+    let matches = []
+    for s in memo.samples {
+        if has(s,"list_stage") {
+            let stage = s.list_stage
+            if stage.schema == "list.feature/v1" and s.task != target and live_lesson(s,memo) and not has(blocked,stage) {
+                let fresh = true
+                if len(matches) > 0 { fresh = matches[0].terms != stage.terms }
+                if fresh and feature_consistent(stage.terms,rows,true) {
+                    matches = matches + [{"terms":stage.terms,"task":s.task,"source":s.source}]
+                    if len(matches) == 2 { return matches }
+                }
+            }
+        }
+    }
+    return matches
+}
+fn feature_consistent(terms,rows,scan) {
+    for row in rows {
+        if feature_trace(terms,row[0],row[1],scan) != row[2] { return false }
+    }
+    return true
+}

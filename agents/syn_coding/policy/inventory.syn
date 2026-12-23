@@ -1,0 +1,157 @@
+// IDs start at one, with four contiguous gains per descriptor. Zero
+// denotes an absent term and never contributes to a prediction.
+fn signed_basis(space,columns) {
+    let atoms = [0]
+    let vectors = [[]]
+    let starts = [0]
+    for i in range(len(space)) {
+        let start = len(atoms)
+        for k in [-2,-1,1,2] {
+            atoms = atoms + [[k,space[i]]]
+            starts = starts + [start]
+            vectors = vectors + [scale(columns[i],k)]
+        }
+    }
+    return {"atoms":atoms,"vectors":vectors,"starts":starts,"scores":[0]*len(atoms),"order":range(1,len(atoms))}
+}
+fn action_id(basis,term) {
+    for id in range(1,len(basis.atoms)) {
+        if term == basis.atoms[id] { return id }
+    }
+    assert false, "invalid signed feature"
+}
+fn decode_terms(basis,ids) {
+    let terms = []
+    for index in ids { if index > 0 { terms = terms + [basis.atoms[index]] } }
+    return terms
+}
+// Sort each complement immediately before the first forbidden column.
+// A matching prefix represents every earlier distinct feature at once.
+// For expansion keep the best signed term in the prefix. This maximizes
+// the joint additive neural score over exact fits without pruning any.
+fn inventory(basis,labels,depth,expand) {
+    let vectors = basis.vectors
+    let entries = []
+    let blocks = []
+    for index in basis.order {
+        let v = vectors[index]
+        if v == labels { blocks = blocks + [[[index],0,0]] }
+        let need = vsub(labels,v)
+        let edge = basis.starts[index]-1
+        let chunk = [[v,index,0,index,0],[need,edge,1,index,0]]
+        if depth == 3 {
+            for j in range(5,edge+1) {
+                chunk = chunk + [[vsub(need,vectors[j]),basis.starts[j]-1,1,j,index]]
+            }
+        }
+        entries = entries + chunk
+    }
+    let size = len(blocks)
+    let group = []
+    let key = []
+    let chunk = []
+    let lead = 0
+    let best = []
+    let scores = basis.scores
+    for entry in sorted(entries) {
+        if entry[0] != key { key = entry[0] group = [] lead = 0 }
+        let j = entry[3]
+        if entry[2] == 0 {
+            group = group + [j]
+            if lead == 0 or scores[j] > scores[lead] { lead = j }
+        } else {
+            if len(group) > 0 {
+                let k = entry[4]
+                size = size + len(group)
+                chunk = chunk + [[group,j,k]]
+                if len(chunk) == 64 { blocks = blocks + chunk chunk = [] }
+                if expand and k > 0 {
+                    let rank = [0-scores[lead]-scores[j]-scores[k],lead,j,k]
+                    if len(best) == 0 or rank < best { best = rank }
+                }
+            }
+        }
+    }
+    let proposal = []
+    if len(best) > 0 { proposal = decode_terms(basis,[best[1],best[2],best[3]]) }
+    let n = len(basis.order)
+    let total = n + int(n*(n-4)/2)
+    if depth == 3 { total = total + int(n*(n-4)*(n-8)/6) }
+    return {"size":size,"blocks":blocks+chunk,"atoms":basis.atoms,"proposal":proposal,"depth":depth,"full":size == total}
+}
+fn witnesses(pool) {
+    let result = []
+    for block in pool.blocks {
+        for index in block[0] {
+            result = result + [decode_terms(pool,[index,block[1],block[2]])]
+            if len(result) == 2 { return result }
+        }
+    }
+    return result
+}
+
+// The first nonempty family is only part of what the anchors can express.
+// For each possible later signed term, index the earlier terms with which
+// either parent permits it to occur. The same pair can have two derivations.
+fn inherited_pairs(pool,plans) {
+    let table = [[]]
+    for id in range(1,len(pool.atoms)) {
+        let earlier = []
+        for entry in plans {
+            if entry[5] == id and not has(earlier,entry[4]) { earlier = earlier + [entry[4]] }
+        }
+        table = table + [earlier]
+    }
+    return table
+}
+fn inherited_scope(pool,plans) {
+    let table = inherited_pairs(pool,plans)
+    let count = 0
+    let rival = []
+    for block in pool.blocks {
+        let group = block[0]
+        let j = block[1]
+        let k = block[2]
+        // A shorter program is outside the three-term extension grammar.
+        if k > 0 and has(table[k],j) {
+            count = count+len(group)
+        } else {
+            let covered = []
+            if k > 0 {
+                for index in table[j]+table[k] {
+                    if has(group,index) and not has(covered,index) { covered = covered + [index] }
+                }
+            }
+            count = count+len(covered)
+            if len(rival) == 0 and len(covered) < len(group) {
+                for index in group {
+                    if not has(covered,index) and len(rival) == 0 { rival = decode_terms(pool,[index,j,k]) }
+                }
+            }
+        }
+    }
+    return {"count":count,"rival":rival}
+}
+
+// Read evenly spaced indices from the compressed inventory. A large
+// partially observed space must still include rivals outside the family.
+// The original inventory remains authoritative for uniqueness.
+fn probe_panel(pool,limit) {
+    if pool.size <= limit { return pool }
+    let blocks = []
+    let seen = 0
+    let next = 0
+    for block in pool.blocks {
+        let end = seen+len(block[0])
+        let ids = []
+        while next < limit and int((2*next+1)*pool.size/(2*limit)) < end {
+            let index = int((2*next+1)*pool.size/(2*limit))-seen
+            ids = ids+[block[0][index]]
+            next = next+1
+        }
+        if len(ids) > 0 { blocks = blocks+[[ids,block[1],block[2]]] }
+        seen = end
+    }
+    assert seen == pool.size and next == limit, "panel coverage"
+    return {"size":limit,"blocks":blocks,"atoms":pool.atoms}
+}

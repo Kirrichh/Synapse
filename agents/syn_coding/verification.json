@@ -1,0 +1,1802 @@
+{
+  "schema": "syn-agent.verification/v1",
+  "base_synapse_revision": "32d61e27f8a5c16f18475a7a58071d2a8e3dcc46",
+  "agent_source_sha256": {
+    "agent.syn": "307aba544823f7075b0a0c0059c90e117a5f9ee408c48ceed5342af41782c0e1",
+    "stdio_agent.py": "72cabfd49b7cb762c45db566314e841fd51adea5be62e4fb5fde43fd33ed471b",
+    "configure.py": "0214ce443818a2f38e7954c111f24bd107fa4415d826d331282208d0f9be819e",
+    "carry.py": "1a651f626df1b8e3c2ed9f07f9e97b42a50f59e96dbf624f4e5e003f9278c418",
+    "model.json": "bc00436e0590beb0a2eebe7ec8aacfc940e5b9b88be837df833dde12579d6079"
+  },
+  "method": "Full canonical project CLI route; invented input; real C1 and oracle; read-only evidence after canonical recovery.",
+  "tests": [
+    {
+      "case": "acceptance/syn_agent/test_boundaries.py::test_invalid_agent_state_is_refused_before_model_use[namespace]",
+      "status": "PASSED",
+      "seconds": 41.251
+    },
+    {
+      "case": "acceptance/syn_agent/test_boundaries.py::test_invalid_agent_state_is_refused_before_model_use[weight]",
+      "status": "PASSED",
+      "seconds": 41.928
+    },
+    {
+      "case": "acceptance/syn_agent/test_boundaries.py::test_invalid_agent_state_is_refused_before_model_use[operation]",
+      "status": "PASSED",
+      "seconds": 43.079
+    },
+    {
+      "case": "acceptance/syn_agent/test_boundaries.py::test_invalid_agent_state_is_refused_before_model_use[duplicates]",
+      "status": "PASSED",
+      "seconds": 42.255
+    },
+    {
+      "case": "acceptance/syn_agent/test_boundaries.py::test_invalid_agent_state_is_refused_before_model_use[budget]",
+      "status": "PASSED",
+      "seconds": 42.931
+    },
+    {
+      "case": "acceptance/syn_agent/test_boundaries.py::test_private_memory_stays_local_during_model_retry",
+      "status": "PASSED",
+      "seconds": 59.026
+    },
+    {
+      "case": "acceptance/syn_agent/test_boundaries.py::test_memory_corrections_history_and_forgetting_remain_supported",
+      "status": "PASSED",
+      "seconds": 58.36
+    },
+    {
+      "case": "acceptance/syn_agent/test_boundaries.py::test_legacy_empty_state_migrates_inside_syn",
+      "status": "PASSED",
+      "seconds": 57.734
+    },
+    {
+      "case": "acceptance/syn_agent/test_boundaries.py::test_retry_limit_is_enforced_by_syn",
+      "status": "PASSED",
+      "seconds": 49.704
+    },
+    {
+      "case": "acceptance/syn_agent/test_learning.py::test_independent_failure_and_success_select_different_procedures",
+      "status": "PASSED",
+      "seconds": 183.811
+    },
+    {
+      "case": "acceptance/syn_agent/test_learning.py::test_check_failure_without_oracle_is_not_a_training_label",
+      "status": "PASSED",
+      "seconds": 88.959
+    },
+    {
+      "case": "acceptance/syn_agent/test_learning.py::test_feedback_is_idempotent_and_bound_to_submitted_decision",
+      "status": "PASSED",
+      "seconds": 166.726
+    },
+    {
+      "case": "acceptance/syn_agent/test_local_planning.py::test_local_multiline_edit_is_verified_without_a_model[training]",
+      "status": "PASSED",
+      "seconds": 58.216
+    },
+    {
+      "case": "acceptance/syn_agent/test_local_planning.py::test_local_multiline_edit_is_verified_without_a_model[unicode]",
+      "status": "PASSED",
+      "seconds": 58.556
+    },
+    {
+      "case": "acceptance/syn_agent/test_local_planning.py::test_ambiguous_literal_is_not_applied[ambiguous]",
+      "status": "PASSED",
+      "seconds": 42.35
+    },
+    {
+      "case": "acceptance/syn_agent/test_local_planning.py::test_ambiguous_literal_is_not_applied[overlap]",
+      "status": "PASSED",
+      "seconds": 43.252
+    },
+    {
+      "case": "acceptance/syn_agent/test_local_planning.py::test_unsupported_line_endings_are_refused",
+      "status": "PASSED",
+      "seconds": 44.249
+    },
+    {
+      "case": "acceptance/syn_agent/test_state_lifecycle.py::test_compaction_preserves_weights_and_forget_removes_influence[BROKER]",
+      "status": "PASSED",
+      "seconds": 238.002
+    },
+    {
+      "case": "acceptance/syn_agent/test_state_lifecycle.py::test_compaction_preserves_weights_and_forget_removes_influence[LOCAL]",
+      "status": "PASSED",
+      "seconds": 213.857
+    },
+    {
+      "case": "acceptance/syn_agent/test_state_lifecycle.py::test_changed_basis_cannot_reuse_old_learning[fact]",
+      "status": "PASSED",
+      "seconds": 110.38
+    },
+    {
+      "case": "acceptance/syn_agent/test_state_lifecycle.py::test_changed_basis_cannot_reuse_old_learning[procedure]",
+      "status": "PASSED",
+      "seconds": 111.853
+    },
+    {
+      "case": "acceptance/syn_agent/test_state_lifecycle.py::test_conflicting_applicable_memory_stops_local_action",
+      "status": "PASSED",
+      "seconds": 114.004
+    },
+    {
+      "case": "acceptance/syn_agent/test_local_effects.py::test_local_procedure_can_modify_multiple_delivered_files",
+      "status": "PASSED",
+      "seconds": 59.939
+    },
+    {
+      "case": "acceptance/syn_agent/test_local_effects.py::test_local_procedure_refuses_an_incomplete_effect_set",
+      "status": "PASSED",
+      "seconds": 44.7
+    },
+    {
+      "case": "acceptance/syn_agent/test_negative_reuse.py::test_exact_failed_action_is_vetoed[BROKER]",
+      "status": "PASSED",
+      "seconds": 120.393
+    },
+    {
+      "case": "acceptance/syn_agent/test_negative_reuse.py::test_exact_failed_action_is_vetoed[LOCAL]",
+      "status": "PASSED",
+      "seconds": 115.571
+    },
+    {
+      "case": "acceptance/syn_agent/test_transfer.py::test_learned_procedure_transfers_to_another_module[BROKER]",
+      "status": "PASSED",
+      "seconds": 197.802
+    },
+    {
+      "case": "acceptance/syn_agent/test_transfer.py::test_learned_procedure_transfers_to_another_module[LOCAL]",
+      "status": "PASSED",
+      "seconds": 174.619
+    },
+    {
+      "case": "acceptance/syn_agent/test_transfer.py::test_task_and_source_preconditions_bound_transfer",
+      "status": "PASSED",
+      "seconds": 191.421
+    },
+    {
+      "case": "acceptance/syn_agent/test_ranking.py::test_periodic_exploration_then_exploitation",
+      "status": "PASSED",
+      "seconds": 180.43
+    },
+    {
+      "case": "acceptance/syn_agent/test_ranking.py::test_normalized_value_does_not_prefer_frequency_alone",
+      "status": "PASSED",
+      "seconds": 258.82
+    },
+    {
+      "case": "acceptance/syn_agent/test_memory_details.py::test_lexical_retrieval_conflict_and_idempotent_compaction",
+      "status": "PASSED",
+      "seconds": 61.119
+    },
+    {
+      "case": "acceptance/syn_agent/test_memory_details.py::test_bounded_working_history_leaves_only_an_effect_trace",
+      "status": "PASSED",
+      "seconds": 60.057
+    },
+    {
+      "case": "acceptance/syn_agent/test_memory_details.py::test_immutable_fact_identity_and_forget_tombstone[identity]",
+      "status": "PASSED",
+      "seconds": 42.434
+    },
+    {
+      "case": "acceptance/syn_agent/test_memory_details.py::test_immutable_fact_identity_and_forget_tombstone[revival]",
+      "status": "PASSED",
+      "seconds": 41.942
+    }
+  ],
+  "runs": [
+    {
+      "case": "suite-v1/test_boundaries/test_invalid_agent_state_is_re0/refused",
+      "scenario": "success",
+      "outcome": "NO_CANDIDATE",
+      "provider_calls": 0,
+      "resume_unchanged": true,
+      "private_canary_absent": true,
+      "task_worktree_unchanged": true,
+      "agent_status": "ERROR",
+      "failure": "syn_transition_refused",
+      "c1_status": "GOLD_NO_CANDIDATE",
+      "oracle_resolved": null,
+      "syn_seconds": [],
+      "mode": "BROKER",
+      "canonical_commands_seconds": 40.041979,
+      "memory_bytes": 193,
+      "retained_durable_bytes": 0
+    },
+    {
+      "case": "suite-v1/test_boundaries/test_invalid_agent_state_is_re1/refused",
+      "scenario": "success",
+      "outcome": "NO_CANDIDATE",
+      "provider_calls": 0,
+      "resume_unchanged": true,
+      "private_canary_absent": true,
+      "task_worktree_unchanged": true,
+      "agent_status": "ERROR",
+      "failure": "syn_transition_refused",
+      "c1_status": "GOLD_NO_CANDIDATE",
+      "oracle_resolved": null,
+      "syn_seconds": [],
+      "mode": "BROKER",
+      "canonical_commands_seconds": 40.773602,
+      "memory_bytes": 197,
+      "retained_durable_bytes": 0
+    },
+    {
+      "case": "suite-v1/test_boundaries/test_invalid_agent_state_is_re2/refused",
+      "scenario": "success",
+      "outcome": "NO_CANDIDATE",
+      "provider_calls": 0,
+      "resume_unchanged": true,
+      "private_canary_absent": true,
+      "task_worktree_unchanged": true,
+      "agent_status": "ERROR",
+      "failure": "syn_transition_refused",
+      "c1_status": "GOLD_NO_CANDIDATE",
+      "oracle_resolved": null,
+      "syn_seconds": [],
+      "mode": "BROKER",
+      "canonical_commands_seconds": 41.884638,
+      "memory_bytes": 197,
+      "retained_durable_bytes": 0
+    },
+    {
+      "case": "suite-v1/test_boundaries/test_invalid_agent_state_is_re3/refused",
+      "scenario": "success",
+      "outcome": "NO_CANDIDATE",
+      "provider_calls": 0,
+      "resume_unchanged": true,
+      "private_canary_absent": true,
+      "task_worktree_unchanged": true,
+      "agent_status": "ERROR",
+      "failure": "syn_transition_refused",
+      "c1_status": "GOLD_NO_CANDIDATE",
+      "oracle_resolved": null,
+      "syn_seconds": [],
+      "mode": "BROKER",
+      "canonical_commands_seconds": 41.139241,
+      "memory_bytes": 197,
+      "retained_durable_bytes": 0
+    },
+    {
+      "case": "suite-v1/test_boundaries/test_invalid_agent_state_is_re4/refused",
+      "scenario": "success",
+      "outcome": "NO_CANDIDATE",
+      "provider_calls": 0,
+      "resume_unchanged": true,
+      "private_canary_absent": true,
+      "task_worktree_unchanged": true,
+      "agent_status": "ERROR",
+      "failure": "syn_transition_refused",
+      "c1_status": "GOLD_NO_CANDIDATE",
+      "oracle_resolved": null,
+      "syn_seconds": [],
+      "mode": "BROKER",
+      "canonical_commands_seconds": 41.667246,
+      "memory_bytes": 197,
+      "retained_durable_bytes": 0
+    },
+    {
+      "case": "suite-v1/test_boundaries/test_legacy_empty_state_migrat0/legacy",
+      "scenario": "success",
+      "outcome": "FULL",
+      "provider_calls": 1,
+      "resume_unchanged": true,
+      "private_canary_absent": true,
+      "task_worktree_unchanged": true,
+      "agent_status": "COMPLETED",
+      "failure": null,
+      "c1_status": "GOLD_APPLIED_WITH_EVIDENCE",
+      "oracle_resolved": true,
+      "syn_seconds": [
+        0.4994072990002678,
+        1.1225790700000289
+      ],
+      "mode": "BROKER",
+      "canonical_commands_seconds": 56.570219,
+      "memory_bytes": 771,
+      "retained_durable_bytes": 182363
+    },
+    {
+      "case": "suite-v1/test_boundaries/test_memory_corrections_histor0/history",
+      "scenario": "success",
+      "outcome": "FULL",
+      "provider_calls": 1,
+      "resume_unchanged": true,
+      "private_canary_absent": true,
+      "task_worktree_unchanged": true,
+      "agent_status": "COMPLETED",
+      "failure": null,
+      "c1_status": "GOLD_APPLIED_WITH_EVIDENCE",
+      "oracle_resolved": true,
+      "syn_seconds": [
+        0.7478768569999374,
+        1.1031937309999194
+      ],
+      "mode": "BROKER",
+      "canonical_commands_seconds": 57.136723,
+      "memory_bytes": 600,
+      "retained_durable_bytes": 182757
+    },
+    {
+      "case": "suite-v1/test_boundaries/test_private_memory_stays_loca0/private",
+      "scenario": "transfer",
+      "outcome": "FULL",
+      "provider_calls": 2,
+      "resume_unchanged": true,
+      "private_canary_absent": true,
+      "task_worktree_unchanged": true,
+      "agent_status": "COMPLETED",
+      "failure": null,
+      "c1_status": "GOLD_APPLIED_WITH_EVIDENCE",
+      "oracle_resolved": true,
+      "syn_seconds": [
+        0.5367960949997723,
+        1.0124574239998765,
+        0.9315607580001597
+      ],
+      "mode": "BROKER",
+      "canonical_commands_seconds": 57.594919,
+      "memory_bytes": 1548,
+      "retained_durable_bytes": 276085
+    },
+    {
+      "case": "suite-v1/test_boundaries/test_retry_limit_is_enforced_b0/bounded",
+      "scenario": "transfer-repeat",
+      "outcome": "NO_CANDIDATE",
+      "provider_calls": 2,
+      "resume_unchanged": true,
+      "private_canary_absent": true,
+      "task_worktree_unchanged": true,
+      "agent_status": "COMPLETED",
+      "failure": null,
+      "c1_status": "GOLD_NO_CANDIDATE",
+      "oracle_resolved": null,
+      "syn_seconds": [
+        0.6151079299997946,
+        1.066855654000392,
+        1.1377358489999096
+      ],
+      "mode": "BROKER",
+      "canonical_commands_seconds": 48.358478,
+      "memory_bytes": 1346,
+      "retained_durable_bytes": 275386
+    },
+    {
+      "case": "suite-v1/test_learning/test_check_failure_without_ora0/failed",
+      "scenario": "success",
+      "outcome": "NO_CANDIDATE",
+      "provider_calls": 0,
+      "resume_unchanged": true,
+      "private_canary_absent": true,
+      "task_worktree_unchanged": true,
+      "agent_status": "COMPLETED",
+      "failure": null,
+      "c1_status": "GOLD_NO_CANDIDATE",
+      "oracle_resolved": null,
+      "syn_seconds": [
+        0.6322558749998279,
+        0.587817167999674
+      ],
+      "mode": "LOCAL",
+      "canonical_commands_seconds": 41.911252,
+      "memory_bytes": 860,
+      "retained_durable_bytes": 184113
+    },
+    {
+      "case": "suite-v1/test_learning/test_check_failure_without_ora0/next",
+      "scenario": "success",
+      "outcome": "NO_CANDIDATE",
+      "provider_calls": 0,
+      "resume_unchanged": true,
+      "private_canary_absent": true,
+      "task_worktree_unchanged": true,
+      "agent_status": "ERROR",
+      "failure": "syn_transition_refused",
+      "c1_status": "GOLD_NO_CANDIDATE",
+      "oracle_resolved": null,
+      "syn_seconds": [],
+      "mode": "LOCAL",
+      "canonical_commands_seconds": 39.418602,
+      "memory_bytes": 860,
+      "retained_durable_bytes": 0
+    },
+    {
+      "case": "suite-v1/test_learning/test_feedback_is_idempotent_an0/repeated",
+      "scenario": "success",
+      "outcome": "FULL",
+      "provider_calls": 0,
+      "resume_unchanged": true,
+      "private_canary_absent": true,
+      "task_worktree_unchanged": true,
+      "agent_status": "COMPLETED",
+      "failure": null,
+      "c1_status": "GOLD_APPLIED_WITH_EVIDENCE",
+      "oracle_resolved": true,
+      "syn_seconds": [
+        0.5697589419996802,
+        0.5756942070001969
+      ],
+      "mode": "LOCAL",
+      "canonical_commands_seconds": 54.325683,
+      "memory_bytes": 2099,
+      "retained_durable_bytes": 186826
+    },
+    {
+      "case": "suite-v1/test_learning/test_feedback_is_idempotent_an0/seed",
+      "scenario": "success",
+      "outcome": "FULL",
+      "provider_calls": 0,
+      "resume_unchanged": true,
+      "private_canary_absent": true,
+      "task_worktree_unchanged": true,
+      "agent_status": "COMPLETED",
+      "failure": null,
+      "c1_status": "GOLD_APPLIED_WITH_EVIDENCE",
+      "oracle_resolved": true,
+      "syn_seconds": [
+        0.5963454269995054,
+        0.5727874829999564
+      ],
+      "mode": "LOCAL",
+      "canonical_commands_seconds": 54.458036,
+      "memory_bytes": 860,
+      "retained_durable_bytes": 184109
+    },
+    {
+      "case": "suite-v1/test_learning/test_feedback_is_idempotent_an0/unowned",
+      "scenario": "success",
+      "outcome": "NO_CANDIDATE",
+      "provider_calls": 0,
+      "resume_unchanged": true,
+      "private_canary_absent": true,
+      "task_worktree_unchanged": true,
+      "agent_status": "ERROR",
+      "failure": "syn_transition_refused",
+      "c1_status": "GOLD_NO_CANDIDATE",
+      "oracle_resolved": null,
+      "syn_seconds": [],
+      "mode": "LOCAL",
+      "canonical_commands_seconds": 44.714895,
+      "memory_bytes": 860,
+      "retained_durable_bytes": 0
+    },
+    {
+      "case": "suite-v1/test_learning/test_independent_failure_and_s0/failed",
+      "scenario": "success",
+      "outcome": "VERIFIED_REUSABLE_PARTIAL",
+      "provider_calls": 0,
+      "resume_unchanged": true,
+      "private_canary_absent": true,
+      "task_worktree_unchanged": true,
+      "agent_status": "COMPLETED",
+      "failure": null,
+      "c1_status": "GOLD_ORACLE_UNRESOLVED",
+      "oracle_resolved": false,
+      "syn_seconds": [
+        0.7871556489999421,
+        0.6093014839998432
+      ],
+      "mode": "LOCAL",
+      "canonical_commands_seconds": 53.526052,
+      "memory_bytes": 1098,
+      "retained_durable_bytes": 185038
+    },
+    {
+      "case": "suite-v1/test_learning/test_independent_failure_and_s0/passed",
+      "scenario": "success",
+      "outcome": "FULL",
+      "provider_calls": 0,
+      "resume_unchanged": true,
+      "private_canary_absent": true,
+      "task_worktree_unchanged": true,
+      "agent_status": "COMPLETED",
+      "failure": null,
+      "c1_status": "GOLD_APPLIED_WITH_EVIDENCE",
+      "oracle_resolved": true,
+      "syn_seconds": [
+        0.6630998459995681,
+        0.5935268639996139
+      ],
+      "mode": "LOCAL",
+      "canonical_commands_seconds": 55.428065,
+      "memory_bytes": 2388,
+      "retained_durable_bytes": 187387
+    },
+    {
+      "case": "suite-v1/test_learning/test_independent_failure_and_s0/selected",
+      "scenario": "success",
+      "outcome": "FULL",
+      "provider_calls": 0,
+      "resume_unchanged": true,
+      "private_canary_absent": true,
+      "task_worktree_unchanged": true,
+      "agent_status": "COMPLETED",
+      "failure": null,
+      "c1_status": "GOLD_APPLIED_WITH_EVIDENCE",
+      "oracle_resolved": true,
+      "syn_seconds": [
+        0.7636715050002749,
+        0.6082383880002453
+      ],
+      "mode": "LOCAL",
+      "canonical_commands_seconds": 53.132525,
+      "memory_bytes": 3655,
+      "retained_durable_bytes": 189785
+    },
+    {
+      "case": "suite-v1/test_local_planning/test_ambiguous_literal_is_not_0/ambiguous",
+      "scenario": "success",
+      "outcome": "NO_CANDIDATE",
+      "provider_calls": 0,
+      "resume_unchanged": true,
+      "private_canary_absent": true,
+      "task_worktree_unchanged": true,
+      "agent_status": "COMPLETED",
+      "failure": null,
+      "c1_status": "GOLD_NO_CANDIDATE",
+      "oracle_resolved": null,
+      "syn_seconds": [
+        0.6781703380002
+      ],
+      "mode": "LOCAL",
+      "canonical_commands_seconds": 41.045754,
+      "memory_bytes": 377,
+      "retained_durable_bytes": 91912
+    },
+    {
+      "case": "suite-v1/test_local_planning/test_ambiguous_literal_is_not_1/ambiguous",
+      "scenario": "success",
+      "outcome": "NO_CANDIDATE",
+      "provider_calls": 0,
+      "resume_unchanged": true,
+      "private_canary_absent": true,
+      "task_worktree_unchanged": true,
+      "agent_status": "COMPLETED",
+      "failure": null,
+      "c1_status": "GOLD_NO_CANDIDATE",
+      "oracle_resolved": null,
+      "syn_seconds": [
+        0.5669192630002726
+      ],
+      "mode": "LOCAL",
+      "canonical_commands_seconds": 41.965034,
+      "memory_bytes": 377,
+      "retained_durable_bytes": 91889
+    },
+    {
+      "case": "suite-v1/test_local_planning/test_local_multiline_edit_is_v0/multiline",
+      "scenario": "success",
+      "outcome": "FULL",
+      "provider_calls": 0,
+      "resume_unchanged": true,
+      "private_canary_absent": true,
+      "task_worktree_unchanged": true,
+      "agent_status": "COMPLETED",
+      "failure": null,
+      "c1_status": "GOLD_APPLIED_WITH_EVIDENCE",
+      "oracle_resolved": true,
+      "syn_seconds": [
+        0.5800705430001472,
+        0.6017043589999957
+      ],
+      "mode": "LOCAL",
+      "canonical_commands_seconds": 56.850384,
+      "memory_bytes": 878,
+      "retained_durable_bytes": 184187
+    },
+    {
+      "case": "suite-v1/test_local_planning/test_local_multiline_edit_is_v1/multiline",
+      "scenario": "success",
+      "outcome": "FULL",
+      "provider_calls": 0,
+      "resume_unchanged": true,
+      "private_canary_absent": true,
+      "task_worktree_unchanged": true,
+      "agent_status": "COMPLETED",
+      "failure": null,
+      "c1_status": "GOLD_APPLIED_WITH_EVIDENCE",
+      "oracle_resolved": true,
+      "syn_seconds": [
+        0.651585194999825,
+        0.6171510660005879
+      ],
+      "mode": "LOCAL",
+      "canonical_commands_seconds": 57.295816,
+      "memory_bytes": 878,
+      "retained_durable_bytes": 184305
+    },
+    {
+      "case": "suite-v1/test_local_planning/test_unsupported_line_endings_0/no-newline",
+      "scenario": "success",
+      "outcome": "NO_CANDIDATE",
+      "provider_calls": 0,
+      "resume_unchanged": true,
+      "private_canary_absent": true,
+      "task_worktree_unchanged": true,
+      "agent_status": "ERROR",
+      "failure": "syn_transition_refused",
+      "c1_status": "GOLD_NO_CANDIDATE",
+      "oracle_resolved": null,
+      "syn_seconds": [],
+      "mode": "LOCAL",
+      "canonical_commands_seconds": 42.871192,
+      "memory_bytes": 197,
+      "retained_durable_bytes": 0
+    },
+    {
+      "case": "suite-v1/test_state_lifecycle/test_changed_basis_cannot_reus0/changed",
+      "scenario": "success",
+      "outcome": "NO_CANDIDATE",
+      "provider_calls": 0,
+      "resume_unchanged": true,
+      "private_canary_absent": true,
+      "task_worktree_unchanged": true,
+      "agent_status": "COMPLETED",
+      "failure": null,
+      "c1_status": "GOLD_NO_CANDIDATE",
+      "oracle_resolved": null,
+      "syn_seconds": [
+        0.7818750739997995
+      ],
+      "mode": "LOCAL",
+      "canonical_commands_seconds": 41.669318,
+      "memory_bytes": 1802,
+      "retained_durable_bytes": 93046
+    },
+    {
+      "case": "suite-v1/test_state_lifecycle/test_changed_basis_cannot_reus0/training",
+      "scenario": "transfer",
+      "outcome": "FULL",
+      "provider_calls": 0,
+      "resume_unchanged": true,
+      "private_canary_absent": true,
+      "task_worktree_unchanged": true,
+      "agent_status": "COMPLETED",
+      "failure": null,
+      "c1_status": "GOLD_APPLIED_WITH_EVIDENCE",
+      "oracle_resolved": true,
+      "syn_seconds": [
+        0.6477568400005111,
+        0.5398798129999705
+      ],
+      "mode": "LOCAL",
+      "canonical_commands_seconds": 56.404811,
+      "memory_bytes": 860,
+      "retained_durable_bytes": 184131
+    },
+    {
+      "case": "suite-v1/test_state_lifecycle/test_changed_basis_cannot_reus1/changed",
+      "scenario": "success",
+      "outcome": "NO_CANDIDATE",
+      "provider_calls": 0,
+      "resume_unchanged": true,
+      "private_canary_absent": true,
+      "task_worktree_unchanged": true,
+      "agent_status": "COMPLETED",
+      "failure": null,
+      "c1_status": "GOLD_NO_CANDIDATE",
+      "oracle_resolved": null,
+      "syn_seconds": [
+        0.7553547770003206
+      ],
+      "mode": "LOCAL",
+      "canonical_commands_seconds": 42.929673,
+      "memory_bytes": 1615,
+      "retained_durable_bytes": 92861
+    },
+    {
+      "case": "suite-v1/test_state_lifecycle/test_changed_basis_cannot_reus1/training",
+      "scenario": "transfer",
+      "outcome": "FULL",
+      "provider_calls": 0,
+      "resume_unchanged": true,
+      "private_canary_absent": true,
+      "task_worktree_unchanged": true,
+      "agent_status": "COMPLETED",
+      "failure": null,
+      "c1_status": "GOLD_APPLIED_WITH_EVIDENCE",
+      "oracle_resolved": true,
+      "syn_seconds": [
+        0.6919406170000002,
+        0.6162407359997815
+      ],
+      "mode": "LOCAL",
+      "canonical_commands_seconds": 56.955546,
+      "memory_bytes": 860,
+      "retained_durable_bytes": 184131
+    },
+    {
+      "case": "suite-v1/test_state_lifecycle/test_compaction_preserves_weig0/compact",
+      "scenario": "success",
+      "outcome": "NO_CANDIDATE",
+      "provider_calls": 1,
+      "resume_unchanged": true,
+      "private_canary_absent": true,
+      "task_worktree_unchanged": true,
+      "agent_status": "COMPLETED",
+      "failure": null,
+      "c1_status": "GOLD_NO_CANDIDATE",
+      "oracle_resolved": null,
+      "syn_seconds": [
+        0.7148160040005678,
+        1.0902736150001147
+      ],
+      "mode": "BROKER",
+      "canonical_commands_seconds": 42.331576,
+      "memory_bytes": 1628,
+      "retained_durable_bytes": 185334
+    },
+    {
+      "case": "suite-v1/test_state_lifecycle/test_compaction_preserves_weig0/control",
+      "scenario": "transfer",
+      "outcome": "FULL",
+      "provider_calls": 2,
+      "resume_unchanged": true,
+      "private_canary_absent": true,
+      "task_worktree_unchanged": true,
+      "agent_status": "COMPLETED",
+      "failure": null,
+      "c1_status": "GOLD_APPLIED_WITH_EVIDENCE",
+      "oracle_resolved": true,
+      "syn_seconds": [
+        0.7594127980000849,
+        1.163810924000245,
+        1.1480886870003815
+      ],
+      "mode": "BROKER",
+      "canonical_commands_seconds": 59.617048,
+      "memory_bytes": 3069,
+      "retained_durable_bytes": 280348
+    },
+    {
+      "case": "suite-v1/test_state_lifecycle/test_compaction_preserves_weig0/erase",
+      "scenario": "success",
+      "outcome": "FULL",
+      "provider_calls": 1,
+      "resume_unchanged": true,
+      "private_canary_absent": true,
+      "task_worktree_unchanged": true,
+      "agent_status": "COMPLETED",
+      "failure": null,
+      "c1_status": "GOLD_APPLIED_WITH_EVIDENCE",
+      "oracle_resolved": true,
+      "syn_seconds": [
+        0.6413657639996018,
+        1.3580477899995458
+      ],
+      "mode": "BROKER",
+      "canonical_commands_seconds": 58.241946,
+      "memory_bytes": 1004,
+      "retained_durable_bytes": 184563
+    },
+    {
+      "case": "suite-v1/test_state_lifecycle/test_compaction_preserves_weig0/training",
+      "scenario": "transfer",
+      "outcome": "FULL",
+      "provider_calls": 2,
+      "resume_unchanged": true,
+      "private_canary_absent": true,
+      "task_worktree_unchanged": true,
+      "agent_status": "COMPLETED",
+      "failure": null,
+      "c1_status": "GOLD_APPLIED_WITH_EVIDENCE",
+      "oracle_resolved": true,
+      "syn_seconds": [
+        0.6285220489999119,
+        1.0901392000005217,
+        0.9512748180004564
+      ],
+      "mode": "BROKER",
+      "canonical_commands_seconds": 57.364729,
+      "memory_bytes": 1345,
+      "retained_durable_bytes": 275387
+    },
+    {
+      "case": "suite-v1/test_state_lifecycle/test_compaction_preserves_weig1/compact",
+      "scenario": "success",
+      "outcome": "NO_CANDIDATE",
+      "provider_calls": 0,
+      "resume_unchanged": true,
+      "private_canary_absent": true,
+      "task_worktree_unchanged": true,
+      "agent_status": "COMPLETED",
+      "failure": null,
+      "c1_status": "GOLD_NO_CANDIDATE",
+      "oracle_resolved": null,
+      "syn_seconds": [
+        0.7229457129997172
+      ],
+      "mode": "LOCAL",
+      "canonical_commands_seconds": 41.585042,
+      "memory_bytes": 1233,
+      "retained_durable_bytes": 93026
+    },
+    {
+      "case": "suite-v1/test_state_lifecycle/test_compaction_preserves_weig1/control",
+      "scenario": "transfer",
+      "outcome": "FULL",
+      "provider_calls": 0,
+      "resume_unchanged": true,
+      "private_canary_absent": true,
+      "task_worktree_unchanged": true,
+      "agent_status": "COMPLETED",
+      "failure": null,
+      "c1_status": "GOLD_APPLIED_WITH_EVIDENCE",
+      "oracle_resolved": true,
+      "syn_seconds": [
+        0.6068983539998953,
+        0.7002913329997682
+      ],
+      "mode": "LOCAL",
+      "canonical_commands_seconds": 53.261502,
+      "memory_bytes": 2099,
+      "retained_durable_bytes": 186412
+    },
+    {
+      "case": "suite-v1/test_state_lifecycle/test_compaction_preserves_weig1/erase",
+      "scenario": "success",
+      "outcome": "NO_CANDIDATE",
+      "provider_calls": 0,
+      "resume_unchanged": true,
+      "private_canary_absent": true,
+      "task_worktree_unchanged": true,
+      "agent_status": "COMPLETED",
+      "failure": null,
+      "c1_status": "GOLD_NO_CANDIDATE",
+      "oracle_resolved": null,
+      "syn_seconds": [
+        0.5715144249998048
+      ],
+      "mode": "LOCAL",
+      "canonical_commands_seconds": 43.303793,
+      "memory_bytes": 214,
+      "retained_durable_bytes": 92971
+    },
+    {
+      "case": "suite-v1/test_state_lifecycle/test_compaction_preserves_weig1/training",
+      "scenario": "transfer",
+      "outcome": "FULL",
+      "provider_calls": 0,
+      "resume_unchanged": true,
+      "private_canary_absent": true,
+      "task_worktree_unchanged": true,
+      "agent_status": "COMPLETED",
+      "failure": null,
+      "c1_status": "GOLD_APPLIED_WITH_EVIDENCE",
+      "oracle_resolved": true,
+      "syn_seconds": [
+        0.7105316349998247,
+        0.5985078620005879
+      ],
+      "mode": "LOCAL",
+      "canonical_commands_seconds": 55.240855,
+      "memory_bytes": 860,
+      "retained_durable_bytes": 184131
+    },
+    {
+      "case": "suite-v1/test_state_lifecycle/test_conflicting_applicable_me0/conflict",
+      "scenario": "success",
+      "outcome": "NO_CANDIDATE",
+      "provider_calls": 0,
+      "resume_unchanged": true,
+      "private_canary_absent": true,
+      "task_worktree_unchanged": true,
+      "agent_status": "COMPLETED",
+      "failure": null,
+      "c1_status": "GOLD_NO_CANDIDATE",
+      "oracle_resolved": null,
+      "syn_seconds": [
+        0.6264669679994768
+      ],
+      "mode": "LOCAL",
+      "canonical_commands_seconds": 42.174291,
+      "memory_bytes": 1811,
+      "retained_durable_bytes": 93056
+    },
+    {
+      "case": "suite-v1/test_state_lifecycle/test_conflicting_applicable_me0/training",
+      "scenario": "transfer",
+      "outcome": "FULL",
+      "provider_calls": 0,
+      "resume_unchanged": true,
+      "private_canary_absent": true,
+      "task_worktree_unchanged": true,
+      "agent_status": "COMPLETED",
+      "failure": null,
+      "c1_status": "GOLD_APPLIED_WITH_EVIDENCE",
+      "oracle_resolved": true,
+      "syn_seconds": [
+        0.7070426439995572,
+        0.6936200000000099
+      ],
+      "mode": "LOCAL",
+      "canonical_commands_seconds": 58.680728,
+      "memory_bytes": 860,
+      "retained_durable_bytes": 184131
+    },
+    {
+      "case": "suite-v2/test_transfer/test_learned_procedure_transfe0/control",
+      "scenario": "transfer",
+      "outcome": "VERIFIED_REUSABLE_PARTIAL",
+      "provider_calls": 1,
+      "resume_unchanged": true,
+      "private_canary_absent": true,
+      "task_worktree_unchanged": true,
+      "agent_status": "COMPLETED",
+      "failure": null,
+      "c1_status": "GOLD_ORACLE_UNRESOLVED",
+      "oracle_resolved": false,
+      "syn_seconds": [
+        0.6141138709999723,
+        1.3150987660001192
+      ],
+      "mode": "BROKER",
+      "canonical_commands_seconds": 60.141481,
+      "memory_bytes": 2495,
+      "retained_durable_bytes": 185594
+    },
+    {
+      "case": "suite-v2/test_transfer/test_learned_procedure_transfe0/heldout",
+      "scenario": "transfer",
+      "outcome": "FULL",
+      "provider_calls": 2,
+      "resume_unchanged": true,
+      "private_canary_absent": true,
+      "task_worktree_unchanged": true,
+      "agent_status": "COMPLETED",
+      "failure": null,
+      "c1_status": "GOLD_APPLIED_WITH_EVIDENCE",
+      "oracle_resolved": true,
+      "syn_seconds": [
+        0.531125434000387,
+        1.1619571749997704,
+        1.1103150469998582
+      ],
+      "mode": "BROKER",
+      "canonical_commands_seconds": 60.945795,
+      "memory_bytes": 3069,
+      "retained_durable_bytes": 280327
+    },
+    {
+      "case": "suite-v2/test_transfer/test_learned_procedure_transfe0/training",
+      "scenario": "transfer",
+      "outcome": "FULL",
+      "provider_calls": 2,
+      "resume_unchanged": true,
+      "private_canary_absent": true,
+      "task_worktree_unchanged": true,
+      "agent_status": "COMPLETED",
+      "failure": null,
+      "c1_status": "GOLD_APPLIED_WITH_EVIDENCE",
+      "oracle_resolved": true,
+      "syn_seconds": [
+        0.7245897419998073,
+        1.1100290889999087,
+        1.000824572000056
+      ],
+      "mode": "BROKER",
+      "canonical_commands_seconds": 62.692119,
+      "memory_bytes": 1345,
+      "retained_durable_bytes": 275366
+    },
+    {
+      "case": "suite-v2/test_transfer/test_learned_procedure_transfe1/control",
+      "scenario": "transfer",
+      "outcome": "NO_CANDIDATE",
+      "provider_calls": 0,
+      "resume_unchanged": true,
+      "private_canary_absent": true,
+      "task_worktree_unchanged": true,
+      "agent_status": "COMPLETED",
+      "failure": null,
+      "c1_status": "GOLD_NO_CANDIDATE",
+      "oracle_resolved": null,
+      "syn_seconds": [
+        0.7183985399997255
+      ],
+      "mode": "LOCAL",
+      "canonical_commands_seconds": 42.051756,
+      "memory_bytes": 1615,
+      "retained_durable_bytes": 92632
+    },
+    {
+      "case": "suite-v2/test_transfer/test_learned_procedure_transfe1/heldout",
+      "scenario": "transfer",
+      "outcome": "FULL",
+      "provider_calls": 0,
+      "resume_unchanged": true,
+      "private_canary_absent": true,
+      "task_worktree_unchanged": true,
+      "agent_status": "COMPLETED",
+      "failure": null,
+      "c1_status": "GOLD_APPLIED_WITH_EVIDENCE",
+      "oracle_resolved": true,
+      "syn_seconds": [
+        0.7923581439999907,
+        0.6343651899996985
+      ],
+      "mode": "LOCAL",
+      "canonical_commands_seconds": 58.967405,
+      "memory_bytes": 2099,
+      "retained_durable_bytes": 186398
+    },
+    {
+      "case": "suite-v2/test_transfer/test_learned_procedure_transfe1/training",
+      "scenario": "transfer",
+      "outcome": "FULL",
+      "provider_calls": 0,
+      "resume_unchanged": true,
+      "private_canary_absent": true,
+      "task_worktree_unchanged": true,
+      "agent_status": "COMPLETED",
+      "failure": null,
+      "c1_status": "GOLD_APPLIED_WITH_EVIDENCE",
+      "oracle_resolved": true,
+      "syn_seconds": [
+        0.5804854309999428,
+        0.6363342710001234
+      ],
+      "mode": "LOCAL",
+      "canonical_commands_seconds": 58.495127,
+      "memory_bytes": 860,
+      "retained_durable_bytes": 184117
+    },
+    {
+      "case": "suite-v2/test_transfer/test_task_and_source_precondit0/other-source",
+      "scenario": "success",
+      "outcome": "FULL",
+      "provider_calls": 1,
+      "resume_unchanged": true,
+      "private_canary_absent": true,
+      "task_worktree_unchanged": true,
+      "agent_status": "COMPLETED",
+      "failure": null,
+      "c1_status": "GOLD_APPLIED_WITH_EVIDENCE",
+      "oracle_resolved": true,
+      "syn_seconds": [
+        0.6110811919998014,
+        1.1153134469996075
+      ],
+      "mode": "BROKER",
+      "canonical_commands_seconds": 58.458177,
+      "memory_bytes": 2495,
+      "retained_durable_bytes": 185957
+    },
+    {
+      "case": "suite-v2/test_transfer/test_task_and_source_precondit0/other-task",
+      "scenario": "new-task",
+      "outcome": "FULL",
+      "provider_calls": 1,
+      "resume_unchanged": true,
+      "private_canary_absent": true,
+      "task_worktree_unchanged": true,
+      "agent_status": "COMPLETED",
+      "failure": null,
+      "c1_status": "GOLD_APPLIED_WITH_EVIDENCE",
+      "oracle_resolved": true,
+      "syn_seconds": [
+        0.5649497220001649,
+        1.173296308999852
+      ],
+      "mode": "BROKER",
+      "canonical_commands_seconds": 58.103208,
+      "memory_bytes": 2495,
+      "retained_durable_bytes": 185974
+    },
+    {
+      "case": "suite-v2/test_transfer/test_task_and_source_precondit0/training",
+      "scenario": "transfer",
+      "outcome": "FULL",
+      "provider_calls": 2,
+      "resume_unchanged": true,
+      "private_canary_absent": true,
+      "task_worktree_unchanged": true,
+      "agent_status": "COMPLETED",
+      "failure": null,
+      "c1_status": "GOLD_APPLIED_WITH_EVIDENCE",
+      "oracle_resolved": true,
+      "syn_seconds": [
+        0.6349404200000208,
+        1.0319610770002328,
+        1.0710837090000496
+      ],
+      "mode": "BROKER",
+      "canonical_commands_seconds": 60.942422,
+      "memory_bytes": 1345,
+      "retained_durable_bytes": 275366
+    },
+    {
+      "case": "suite-v2/test_local_effects/test_local_procedure_can_modif0/multi",
+      "scenario": "success",
+      "outcome": "FULL",
+      "provider_calls": 0,
+      "resume_unchanged": true,
+      "private_canary_absent": true,
+      "task_worktree_unchanged": true,
+      "agent_status": "COMPLETED",
+      "failure": null,
+      "c1_status": "GOLD_APPLIED_WITH_EVIDENCE",
+      "oracle_resolved": true,
+      "syn_seconds": [
+        0.6475963160000902,
+        0.7927504740000586
+      ],
+      "mode": "LOCAL",
+      "canonical_commands_seconds": 58.627524,
+      "memory_bytes": 860,
+      "retained_durable_bytes": 185225
+    },
+    {
+      "case": "suite-v2/test_local_effects/test_local_procedure_refuses_a0/missing",
+      "scenario": "success",
+      "outcome": "NO_CANDIDATE",
+      "provider_calls": 0,
+      "resume_unchanged": true,
+      "private_canary_absent": true,
+      "task_worktree_unchanged": true,
+      "agent_status": "COMPLETED",
+      "failure": null,
+      "c1_status": "GOLD_NO_CANDIDATE",
+      "oracle_resolved": null,
+      "syn_seconds": [
+        0.5865786370004571
+      ],
+      "mode": "LOCAL",
+      "canonical_commands_seconds": 43.449618,
+      "memory_bytes": 377,
+      "retained_durable_bytes": 92339
+    },
+    {
+      "case": "suite-v2/test_negative_reuse/test_exact_failed_action_is_ve0/failed",
+      "scenario": "oracle-reject",
+      "outcome": "VERIFIED_REUSABLE_PARTIAL",
+      "provider_calls": 1,
+      "resume_unchanged": true,
+      "private_canary_absent": true,
+      "task_worktree_unchanged": true,
+      "agent_status": "COMPLETED",
+      "failure": null,
+      "c1_status": "GOLD_ORACLE_UNRESOLVED",
+      "oracle_resolved": false,
+      "syn_seconds": [
+        0.6584921889998441,
+        1.0794916009999724
+      ],
+      "mode": "BROKER",
+      "canonical_commands_seconds": 59.451392,
+      "memory_bytes": 877,
+      "retained_durable_bytes": 182900
+    },
+    {
+      "case": "suite-v2/test_negative_reuse/test_exact_failed_action_is_ve0/repeat",
+      "scenario": "oracle-reject",
+      "outcome": "NO_CANDIDATE",
+      "provider_calls": 3,
+      "resume_unchanged": true,
+      "private_canary_absent": true,
+      "task_worktree_unchanged": true,
+      "agent_status": "COMPLETED",
+      "failure": null,
+      "c1_status": "GOLD_NO_CANDIDATE",
+      "oracle_resolved": null,
+      "syn_seconds": [
+        0.5051079690001643,
+        1.1342823780005347,
+        0.994610271000056,
+        1.1450483830003577
+      ],
+      "mode": "BROKER",
+      "canonical_commands_seconds": 47.422988,
+      "memory_bytes": 3099,
+      "retained_durable_bytes": 373141
+    },
+    {
+      "case": "negative-rerun/test_exact_failed_action_is_ve0/failed",
+      "scenario": "oracle-reject",
+      "outcome": "VERIFIED_REUSABLE_PARTIAL",
+      "provider_calls": 0,
+      "resume_unchanged": true,
+      "private_canary_absent": true,
+      "task_worktree_unchanged": true,
+      "agent_status": "COMPLETED",
+      "failure": null,
+      "c1_status": "GOLD_ORACLE_UNRESOLVED",
+      "oracle_resolved": false,
+      "syn_seconds": [
+        0.6648239999994985,
+        0.66584186900036
+      ],
+      "mode": "LOCAL",
+      "canonical_commands_seconds": 57.889964,
+      "memory_bytes": 877,
+      "retained_durable_bytes": 184148
+    },
+    {
+      "case": "negative-rerun/test_exact_failed_action_is_ve0/repeat",
+      "scenario": "oracle-reject",
+      "outcome": "NO_CANDIDATE",
+      "provider_calls": 0,
+      "resume_unchanged": true,
+      "private_canary_absent": true,
+      "task_worktree_unchanged": true,
+      "agent_status": "COMPLETED",
+      "failure": null,
+      "c1_status": "GOLD_NO_CANDIDATE",
+      "oracle_resolved": null,
+      "syn_seconds": [
+        0.6958052859999952,
+        0.8412681520003389
+      ],
+      "mode": "LOCAL",
+      "canonical_commands_seconds": 45.178322,
+      "memory_bytes": 2127,
+      "retained_durable_bytes": 186313
+    },
+    {
+      "case": "ranking/test_normalized_value_does_not0/frequent-first",
+      "scenario": "success",
+      "outcome": "FULL",
+      "provider_calls": 0,
+      "resume_unchanged": true,
+      "private_canary_absent": true,
+      "task_worktree_unchanged": true,
+      "agent_status": "COMPLETED",
+      "failure": null,
+      "c1_status": "GOLD_APPLIED_WITH_EVIDENCE",
+      "oracle_resolved": true,
+      "syn_seconds": [
+        0.7064377190008599,
+        0.5679820509994897
+      ],
+      "mode": "LOCAL",
+      "canonical_commands_seconds": 55.969034,
+      "memory_bytes": 859,
+      "retained_durable_bytes": 184541
+    },
+    {
+      "case": "ranking/test_normalized_value_does_not0/frequent-second",
+      "scenario": "success",
+      "outcome": "FULL",
+      "provider_calls": 0,
+      "resume_unchanged": true,
+      "private_canary_absent": true,
+      "task_worktree_unchanged": true,
+      "agent_status": "COMPLETED",
+      "failure": null,
+      "c1_status": "GOLD_APPLIED_WITH_EVIDENCE",
+      "oracle_resolved": true,
+      "syn_seconds": [
+        0.6522767429996748,
+        0.7639429880000534
+      ],
+      "mode": "LOCAL",
+      "canonical_commands_seconds": 56.446,
+      "memory_bytes": 2095,
+      "retained_durable_bytes": 186677
+    },
+    {
+      "case": "ranking/test_normalized_value_does_not0/normalized",
+      "scenario": "success",
+      "outcome": "FULL",
+      "provider_calls": 0,
+      "resume_unchanged": true,
+      "private_canary_absent": true,
+      "task_worktree_unchanged": true,
+      "agent_status": "COMPLETED",
+      "failure": null,
+      "c1_status": "GOLD_APPLIED_WITH_EVIDENCE",
+      "oracle_resolved": true,
+      "syn_seconds": [
+        0.7306422900001053,
+        0.7619514630005142
+      ],
+      "mode": "LOCAL",
+      "canonical_commands_seconds": 56.141773,
+      "memory_bytes": 4379,
+      "retained_durable_bytes": 191378
+    },
+    {
+      "case": "ranking/test_normalized_value_does_not0/rare",
+      "scenario": "success",
+      "outcome": "FULL",
+      "provider_calls": 0,
+      "resume_unchanged": true,
+      "private_canary_absent": true,
+      "task_worktree_unchanged": true,
+      "agent_status": "COMPLETED",
+      "failure": null,
+      "c1_status": "GOLD_APPLIED_WITH_EVIDENCE",
+      "oracle_resolved": true,
+      "syn_seconds": [
+        0.5966721459999462,
+        0.6123672350004199
+      ],
+      "mode": "LOCAL",
+      "canonical_commands_seconds": 54.867223,
+      "memory_bytes": 3141,
+      "retained_durable_bytes": 189082
+    },
+    {
+      "case": "ranking/test_periodic_exploration_then0/exploiting",
+      "scenario": "success",
+      "outcome": "FULL",
+      "provider_calls": 0,
+      "resume_unchanged": true,
+      "private_canary_absent": true,
+      "task_worktree_unchanged": true,
+      "agent_status": "COMPLETED",
+      "failure": null,
+      "c1_status": "GOLD_APPLIED_WITH_EVIDENCE",
+      "oracle_resolved": true,
+      "syn_seconds": [
+        0.6567829819996405,
+        0.6350216349992479
+      ],
+      "mode": "LOCAL",
+      "canonical_commands_seconds": 60.178846,
+      "memory_bytes": 2099,
+      "retained_durable_bytes": 186229
+    },
+    {
+      "case": "ranking/test_periodic_exploration_then0/exploring",
+      "scenario": "success",
+      "outcome": "FULL",
+      "provider_calls": 0,
+      "resume_unchanged": true,
+      "private_canary_absent": true,
+      "task_worktree_unchanged": true,
+      "agent_status": "COMPLETED",
+      "failure": null,
+      "c1_status": "GOLD_APPLIED_WITH_EVIDENCE",
+      "oracle_resolved": true,
+      "syn_seconds": [
+        0.619153376000213,
+        0.6071767410003304
+      ],
+      "mode": "LOCAL",
+      "canonical_commands_seconds": 57.825762,
+      "memory_bytes": 860,
+      "retained_durable_bytes": 184226
+    },
+    {
+      "case": "ranking/test_periodic_exploration_then0/waiting",
+      "scenario": "success",
+      "outcome": "NO_CANDIDATE",
+      "provider_calls": 0,
+      "resume_unchanged": true,
+      "private_canary_absent": true,
+      "task_worktree_unchanged": true,
+      "agent_status": "COMPLETED",
+      "failure": null,
+      "c1_status": "GOLD_NO_CANDIDATE",
+      "oracle_resolved": null,
+      "syn_seconds": [
+        0.6917991579994123
+      ],
+      "mode": "LOCAL",
+      "canonical_commands_seconds": 42.783952,
+      "memory_bytes": 377,
+      "retained_durable_bytes": 91862
+    },
+    {
+      "case": "memory-details/test_bounded_working_history_l0/bounded",
+      "scenario": "success",
+      "outcome": "FULL",
+      "provider_calls": 1,
+      "resume_unchanged": true,
+      "private_canary_absent": true,
+      "task_worktree_unchanged": true,
+      "agent_status": "COMPLETED",
+      "failure": null,
+      "c1_status": "GOLD_APPLIED_WITH_EVIDENCE",
+      "oracle_resolved": true,
+      "syn_seconds": [
+        0.6999220600009721,
+        1.310566996999114
+      ],
+      "mode": "BROKER",
+      "canonical_commands_seconds": 58.659245,
+      "memory_bytes": 22214,
+      "retained_durable_bytes": 225245
+    },
+    {
+      "case": "memory-details/test_immutable_fact_identity_a0/refused",
+      "scenario": "success",
+      "outcome": "NO_CANDIDATE",
+      "provider_calls": 0,
+      "resume_unchanged": true,
+      "private_canary_absent": true,
+      "task_worktree_unchanged": true,
+      "agent_status": "ERROR",
+      "failure": "syn_transition_refused",
+      "c1_status": "GOLD_NO_CANDIDATE",
+      "oracle_resolved": null,
+      "syn_seconds": [],
+      "mode": "BROKER",
+      "canonical_commands_seconds": 41.090203,
+      "memory_bytes": 197,
+      "retained_durable_bytes": 0
+    },
+    {
+      "case": "memory-details/test_immutable_fact_identity_a1/refused",
+      "scenario": "success",
+      "outcome": "NO_CANDIDATE",
+      "provider_calls": 0,
+      "resume_unchanged": true,
+      "private_canary_absent": true,
+      "task_worktree_unchanged": true,
+      "agent_status": "ERROR",
+      "failure": "syn_transition_refused",
+      "c1_status": "GOLD_NO_CANDIDATE",
+      "oracle_resolved": null,
+      "syn_seconds": [],
+      "mode": "BROKER",
+      "canonical_commands_seconds": 40.774926,
+      "memory_bytes": 197,
+      "retained_durable_bytes": 0
+    },
+    {
+      "case": "memory-details/test_lexical_retrieval_conflic0/retrieval",
+      "scenario": "success",
+      "outcome": "FULL",
+      "provider_calls": 1,
+      "resume_unchanged": true,
+      "private_canary_absent": true,
+      "task_worktree_unchanged": true,
+      "agent_status": "COMPLETED",
+      "failure": null,
+      "c1_status": "GOLD_APPLIED_WITH_EVIDENCE",
+      "oracle_resolved": true,
+      "syn_seconds": [
+        0.8011285609991319,
+        1.3442209479999292
+      ],
+      "mode": "BROKER",
+      "canonical_commands_seconds": 59.906023,
+      "memory_bytes": 1407,
+      "retained_durable_bytes": 184463
+    }
+  ],
+  "mutations": [
+    {
+      "id": "namespace",
+      "status": "KILLED",
+      "reason": "intended contract failure",
+      "seconds": 60.781,
+      "case": "acceptance/syn_agent/test_boundaries.py::test_invalid_agent_state_is_refused_before_model_use[namespace]",
+      "mutation_sha256": "f9354e40a054de22243268b97b5a24f6f1a256bd8bc1a2c1a2c893c3e25fb513"
+    },
+    {
+      "id": "weight-integrity",
+      "status": "KILLED",
+      "reason": "intended contract failure",
+      "seconds": 60.479,
+      "case": "acceptance/syn_agent/test_boundaries.py::test_invalid_agent_state_is_refused_before_model_use[weight]",
+      "mutation_sha256": "634587de4f9161dcb8f1cf1dbe905377bfbf05ac81f34b5f6c497f75da801b9c"
+    },
+    {
+      "id": "operation-contract",
+      "status": "KILLED",
+      "reason": "intended contract failure",
+      "seconds": 61.554,
+      "case": "acceptance/syn_agent/test_boundaries.py::test_invalid_agent_state_is_refused_before_model_use[operation]",
+      "mutation_sha256": "94c06a04cbfb43f91b8ce9fed2f14ffdf5ff0b142d5c0f499bfafd56956a8ae3"
+    },
+    {
+      "id": "procedure-uniqueness",
+      "status": "KILLED",
+      "reason": "intended contract failure",
+      "seconds": 61.661,
+      "case": "acceptance/syn_agent/test_boundaries.py::test_invalid_agent_state_is_refused_before_model_use[duplicates]",
+      "mutation_sha256": "a040740f22b065d2b38ca1286554d3e25bb1393c2067ecb97379d806eda90460"
+    },
+    {
+      "id": "exploration-bound",
+      "status": "KILLED",
+      "reason": "intended contract failure",
+      "seconds": 61.45,
+      "case": "acceptance/syn_agent/test_boundaries.py::test_invalid_agent_state_is_refused_before_model_use[budget]",
+      "mutation_sha256": "a39f8e74409bca90a8f6e3acb861ed6558dafee1ffaa78e9c9135a337e17114a"
+    },
+    {
+      "id": "retry-budget",
+      "status": "KILLED",
+      "reason": "intended contract failure",
+      "seconds": 48.639,
+      "case": "acceptance/syn_agent/test_boundaries.py::test_retry_limit_is_enforced_by_syn",
+      "mutation_sha256": "2956d41b70a89a9530e281d3451bac7a44ceb999f5efd182b31b60c5d7dc6b1e"
+    },
+    {
+      "id": "historical-recall",
+      "status": "KILLED",
+      "reason": "intended contract failure",
+      "seconds": 62.034,
+      "case": "acceptance/syn_agent/test_boundaries.py::test_memory_corrections_history_and_forgetting_remain_supported",
+      "mutation_sha256": "84c9b8dbe5a6973946967d0cf3696bf1407db7798328db4b9cc31f8cbc3c22cb"
+    },
+    {
+      "id": "correction-lineage",
+      "status": "KILLED",
+      "reason": "intended contract failure",
+      "seconds": 62.128,
+      "case": "acceptance/syn_agent/test_boundaries.py::test_memory_corrections_history_and_forgetting_remain_supported",
+      "mutation_sha256": "778f6622377d7b1e7550b3cd757447cf37fcba966f87546a23356d4eb59dd772"
+    },
+    {
+      "id": "local-overlap",
+      "status": "KILLED",
+      "reason": "intended contract failure",
+      "seconds": 44.037,
+      "case": "acceptance/syn_agent/test_local_planning.py::test_ambiguous_literal_is_not_applied[overlap]",
+      "mutation_sha256": "39ddedd3556abaa24b629aeb0e1ab69b38f8546a9e2628173f4191a245bea82e"
+    },
+    {
+      "id": "local-replacement",
+      "status": "KILLED",
+      "reason": "intended contract failure",
+      "seconds": 45.191,
+      "case": "acceptance/syn_agent/test_local_planning.py::test_local_multiline_edit_is_verified_without_a_model[training]",
+      "mutation_sha256": "e912471a56b722298496f0a4432c787315d7d4885009e7a6a83229cce921d49b"
+    },
+    {
+      "id": "local-diff",
+      "status": "KILLED",
+      "reason": "intended contract failure",
+      "seconds": 45.15,
+      "case": "acceptance/syn_agent/test_local_planning.py::test_local_multiline_edit_is_verified_without_a_model[unicode]",
+      "mutation_sha256": "46eaaa2d49e569230c9ffd94fca5d8d4a042976d961dfa714d61f59ba76e35e5"
+    },
+    {
+      "id": "local-effect-coverage",
+      "status": "KILLED",
+      "reason": "intended contract failure",
+      "seconds": 48.094,
+      "case": "acceptance/syn_agent/test_local_effects.py::test_local_procedure_refuses_an_incomplete_effect_set",
+      "mutation_sha256": "49395e2d3ff5d7e5d0ae9923f4416a24f57db48dadbb5bb9873de26c8344a663"
+    },
+    {
+      "id": "fact-basis",
+      "status": "KILLED",
+      "reason": "intended contract failure",
+      "seconds": 129.723,
+      "case": "acceptance/syn_agent/test_state_lifecycle.py::test_changed_basis_cannot_reuse_old_learning[fact]",
+      "mutation_sha256": "3fb1522919d7d2404a366250adbd4df8a15f8f8983c575ac5a20366bd88ef4e8"
+    },
+    {
+      "id": "procedure-basis",
+      "status": "KILLED",
+      "reason": "intended contract failure",
+      "seconds": 131.019,
+      "case": "acceptance/syn_agent/test_state_lifecycle.py::test_changed_basis_cannot_reuse_old_learning[procedure]",
+      "mutation_sha256": "a091f0efd64952ff3db23a0bf8b5d4636cccd11abd58f7023b0368617f0630db"
+    },
+    {
+      "id": "task-applicability",
+      "status": "KILLED",
+      "reason": "intended contract failure",
+      "seconds": 124.61,
+      "case": "acceptance/syn_agent/test_transfer.py::test_task_and_source_preconditions_bound_transfer",
+      "mutation_sha256": "158d29b94c92fc46a48e12a498f4e363132cabeb2effd711e68cc024c939deae"
+    },
+    {
+      "id": "negative-evidence",
+      "status": "KILLED",
+      "reason": "intended contract failure",
+      "seconds": 124.166,
+      "case": "acceptance/syn_agent/test_learning.py::test_independent_failure_and_success_select_different_procedures",
+      "mutation_sha256": "62e2f1b1ea370fa8a661b0f1dfde1b2c6be8842b1f76cd2db417a39cc6bfb8b0"
+    },
+    {
+      "id": "positive-evidence",
+      "status": "KILLED",
+      "reason": "intended contract failure",
+      "seconds": 110.019,
+      "case": "acceptance/syn_agent/test_transfer.py::test_learned_procedure_transfers_to_another_module[LOCAL]",
+      "mutation_sha256": "1e248f622b7c98c8e069aeba50379e702c42a8cdc59960765a942d69f6f45133"
+    },
+    {
+      "id": "exploration-choice",
+      "status": "KILLED",
+      "reason": "intended contract failure",
+      "seconds": 125.283,
+      "case": "acceptance/syn_agent/test_learning.py::test_independent_failure_and_success_select_different_procedures",
+      "mutation_sha256": "e169f01169d32a112cb38d90cef287a1b66de5c6d9d8ff271c2a9a16f5df96df"
+    },
+    {
+      "id": "learned-ranking",
+      "status": "KILLED",
+      "reason": "intended contract failure",
+      "seconds": 109.493,
+      "case": "acceptance/syn_agent/test_transfer.py::test_learned_procedure_transfers_to_another_module[LOCAL]",
+      "mutation_sha256": "42d034a0aed1f5ddd95d5bd326de0ba703cb50ae737c29d29ef141dd98c385ec"
+    },
+    {
+      "id": "submitted-binding",
+      "status": "KILLED",
+      "reason": "intended contract failure",
+      "seconds": 181.872,
+      "case": "acceptance/syn_agent/test_learning.py::test_feedback_is_idempotent_and_bound_to_submitted_decision",
+      "mutation_sha256": "2e54fe687eef24821187254128bcc54f1d385d19ab134916441cd8eb43d9a5f4"
+    },
+    {
+      "id": "exact-negative",
+      "status": "KILLED",
+      "reason": "intended contract failure",
+      "seconds": 125.4,
+      "case": "acceptance/syn_agent/test_negative_reuse.py::test_exact_failed_action_is_vetoed[LOCAL]",
+      "mutation_sha256": "0a5c113f296e00a4151815a672c0d08d825c7204c09d2c68e93a7b5c0dfe26a0"
+    },
+    {
+      "id": "local-reminder",
+      "status": "KILLED",
+      "reason": "intended contract failure",
+      "seconds": 165.171,
+      "case": "acceptance/syn_agent/test_state_lifecycle.py::test_compaction_preserves_weights_and_forget_removes_influence[LOCAL]",
+      "mutation_sha256": "1c1ce55c5bfc451e3fbcb8c7c860540f00a79adaf6b3e49c6a26c5398ba2386e"
+    },
+    {
+      "id": "compaction-lesson",
+      "status": "KILLED",
+      "reason": "intended contract failure",
+      "seconds": 166.5,
+      "case": "acceptance/syn_agent/test_state_lifecycle.py::test_compaction_preserves_weights_and_forget_removes_influence[LOCAL]",
+      "mutation_sha256": "cb20bef1399261cf909bd8368fc857665181790e476bfb699b9bf4f169384f93"
+    },
+    {
+      "id": "provider-boundary",
+      "status": "KILLED",
+      "reason": "intended contract failure",
+      "seconds": 42.987,
+      "case": "acceptance/syn_agent/test_boundaries.py::test_private_memory_stays_local_during_model_retry",
+      "mutation_sha256": "e16f3defba45af2b1f87baa044176ca9c2c0a6a0c6504f73e9805cf57d8f9647"
+    },
+    {
+      "id": "handoff-learning",
+      "status": "KILLED",
+      "reason": "intended contract failure",
+      "seconds": 108.801,
+      "case": "acceptance/syn_agent/test_transfer.py::test_learned_procedure_transfers_to_another_module[LOCAL]",
+      "mutation_sha256": "4aac1e0fd3c9dff2c66ffdcca47e7f76ba59c4cd637b8aa9ad7496a9c872950d"
+    },
+    {
+      "id": "admission-identity",
+      "status": "KILLED",
+      "reason": "intended contract failure",
+      "seconds": 6.599,
+      "case": "acceptance/syn_agent/test_local_planning.py::test_local_multiline_edit_is_verified_without_a_model[training]",
+      "mutation_sha256": "9239bdf76d78106bfe52b470a2f58b3ef6b63085235f70dcba535b74f7b42b62"
+    },
+    {
+      "id": "compact-episode-dependency",
+      "status": "KILLED",
+      "reason": "intended contract failure",
+      "seconds": 163.999,
+      "case": "acceptance/syn_agent/test_state_lifecycle.py::test_compaction_preserves_weights_and_forget_removes_influence[LOCAL]",
+      "mutation_sha256": "87f93c8942aa3f8f409ee678912a3ddc1e452e35b62bf8b20a18d2aef50f1914"
+    },
+    {
+      "id": "forget-learning-dependency",
+      "status": "KILLED",
+      "reason": "intended contract failure",
+      "seconds": 208.233,
+      "case": "acceptance/syn_agent/test_state_lifecycle.py::test_compaction_preserves_weights_and_forget_removes_influence[LOCAL]",
+      "mutation_sha256": "c3231a7aa8a6a086d7ecf59392e2de70ab26d13543675d4f59c2ce0c5361bbb8"
+    },
+    {
+      "id": "legacy-migration",
+      "status": "KILLED",
+      "reason": "intended contract failure",
+      "seconds": 43.717,
+      "case": "acceptance/syn_agent/test_boundaries.py::test_legacy_empty_state_migrates_inside_syn",
+      "mutation_sha256": "cf95bc60164d638731a5108e16d53c3c06274a130df24df43cf23749073d6cea"
+    },
+    {
+      "id": "exploration-period",
+      "status": "KILLED",
+      "reason": "intended contract failure",
+      "seconds": 58.235,
+      "case": "acceptance/syn_agent/test_ranking.py::test_periodic_exploration_then_exploitation",
+      "mutation_sha256": "04908e6d57a0b9bb8c39ffdc19252d91c5b510f95ce86dd1d129a722ca32314b"
+    },
+    {
+      "id": "normalized-ranking",
+      "status": "KILLED",
+      "reason": "intended contract failure",
+      "seconds": 261.441,
+      "case": "acceptance/syn_agent/test_ranking.py::test_normalized_value_does_not_prefer_frequency_alone",
+      "mutation_sha256": "02db46db5312b5ae997bee6e4594cfa55857783610169039f930107e1fb43374"
+    },
+    {
+      "id": "lexical-normalization",
+      "status": "KILLED",
+      "reason": "intended contract failure",
+      "seconds": 60.326,
+      "case": "acceptance/syn_agent/test_memory_details.py::test_lexical_retrieval_conflict_and_idempotent_compaction",
+      "mutation_sha256": "ac778b18fc5f87bf0087edf95d411e2780eac3dfd8e19b024cbf4f1ceef378a1"
+    },
+    {
+      "id": "fact-idempotence",
+      "status": "KILLED",
+      "reason": "intended contract failure",
+      "seconds": 59.331,
+      "case": "acceptance/syn_agent/test_memory_details.py::test_lexical_retrieval_conflict_and_idempotent_compaction",
+      "mutation_sha256": "b960c49babd61b743d8105d17cae7db5411cd52ab297ca5ac55b33420a801b9b"
+    },
+    {
+      "id": "episode-effect",
+      "status": "KILLED",
+      "reason": "intended contract failure",
+      "seconds": 61.08,
+      "case": "acceptance/syn_agent/test_memory_details.py::test_bounded_working_history_leaves_only_an_effect_trace",
+      "mutation_sha256": "4384e9ea06e59df42fff26a452551d1478f9ecf001d43fd51ec5453eecfcbb29"
+    },
+    {
+      "id": "fact-identity",
+      "status": "KILLED",
+      "reason": "intended contract failure",
+      "seconds": 59.709,
+      "case": "acceptance/syn_agent/test_memory_details.py::test_immutable_fact_identity_and_forget_tombstone[identity]",
+      "mutation_sha256": "e7023be972dedf6057808f99819261e46915d083d68fd252958ddcbab207f804"
+    },
+    {
+      "id": "forget-revival",
+      "status": "KILLED",
+      "reason": "intended contract failure",
+      "seconds": 59.796,
+      "case": "acceptance/syn_agent/test_memory_details.py::test_immutable_fact_identity_and_forget_tombstone[revival]",
+      "mutation_sha256": "b344a3e8c28b190cb83f6a6b186012f90e74984268a3493ab85e2d0486d5a55e"
+    }
+  ],
+  "measurements": {
+    "BROKER": {
+      "full_runs": 13,
+      "provider_calls": {
+        "1": 7,
+        "2": 6
+      },
+      "transition_seconds_median": 1.006641,
+      "transition_seconds_max": 1.358048,
+      "canonical_commands_seconds_median": 58.458177,
+      "active_memory_bytes_median": 1407,
+      "active_memory_bytes_max": 22214
+    },
+    "LOCAL": {
+      "full_runs": 20,
+      "provider_calls": {
+        "0": 20
+      },
+      "transition_seconds_median": 0.634693,
+      "transition_seconds_max": 0.79275,
+      "canonical_commands_seconds_median": 56.425405,
+      "active_memory_bytes_median": 878.0,
+      "active_memory_bytes_max": 4379
+    }
+  },
+  "limitations": [
+    "Local experiments, not market benchmark results.",
+    "Concurrent verification processes; timings are descriptive, not isolated speed comparisons.",
+    "Controlled provider replies; no real-provider quality or cost claim.",
+    "Trusted process profile; no malicious-host isolation claim.",
+    "Explicit state handoff; no automatic concurrent memory merge."
+  ],
+  "mutation_rechecks": [
+    {
+      "id": "admission-identity",
+      "initial_status": "INCONCLUSIVE",
+      "reason": "JUnit abbreviated the canonical NO_ELIGIBLE_AGENT exception in its message attribute. The classifier now reads actual exception lines as well, excluding source excerpts; the full case was rerun."
+    },
+    {
+      "id": "fact-idempotence",
+      "initial_status": "INCONCLUSIVE",
+      "reason": "The mutant failed the intended logical-time contract; the catalog initially expected an earlier refusal. Corrected the expected assertion and reran the full case."
+    }
+  ],
+  "superseded_trials": [
+    {
+      "case": "test_exact_failed_action_is_vetoed[LOCAL]",
+      "reason": "Acceptance reader expected one transition for an abstention after candidate retention. Corrected reader; full case rerun passed."
+    }
+  ]
+}

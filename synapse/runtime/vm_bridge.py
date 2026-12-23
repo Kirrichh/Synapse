@@ -33,6 +33,7 @@ from synapse.cvm import (
 )
 from synapse.hardening import hash_event_chain
 from synapse.prompt_template import render as render_prompt
+from synapse.pure_operations import PURE_OPERATIONS
 from synapse.runtime.vm_routing import (
     classify_ast_node, classify_host_opcode, fallback_reason_for, VM_STRUCTURAL_RUNTIME,
     DETERMINISTIC_PURE_HOST_SYMBOLS, DETERMINISTIC_SIDE_EFFECT_HOST_SYMBOLS,
@@ -170,6 +171,7 @@ BRIDGE_DISPATCHED: Set[str] = set(SYMBOL_TO_CAPABILITY.keys())
 # If a new host ABI symbol is added, the developer must explicitly classify it.
 
 SIDE_EFFECTING_HOST_SYMBOLS: Set[str] = {
+    "run_syn",
     # LLM / external AI calls
     "llm.request",
     # Memory mutations
@@ -185,6 +187,7 @@ SIDE_EFFECTING_HOST_SYMBOLS: Set[str] = {
 }
 
 PURE_HOST_SYMBOLS: Set[str] = {
+    *PURE_OPERATIONS,
     # Read-only operations — always allowed even under active violation
     "SYS_MEMORY_READ", "SYS_AFFECTIVE_READ", "SYS_POLICY_CHECK",
     # Structural boundaries — needed for cleanup/unwind

@@ -1,0 +1,105 @@
+fn valid_hash(value) {
+    assert type(value) == "str" and len(value) == 64, "hash shape"
+    for character in value { assert (character >= "0" and character <= "9") or (character >= "a" and character <= "f"), "hash encoding" }
+}
+fn effect_hint(success, failure, unverified) {
+    if success and failure { return "Здесь были и удачные, и неудачные пути; проверь условия заново." }
+    if failure { return "На этом пути уже встречалась преграда; подробности свёрнуты, нужна новая проверка." }
+    if success { return "Этот путь однажды оказался проходимым; подробности свёрнуты, нужна новая проверка." }
+    return "Здесь остался след, но подтверждённого исхода нет."
+}
+// Inspect optional keys in one pass so new evidence types do not
+// multiply validation fuel for every retained episode and sample.
+fn extension_count(row) {
+    let count = 0
+    for field in row {
+        if field == "basis_keys" or field == "rule" or field == "pattern" or field == "recipe" or field == "list_stage" or field == "composition" {
+            count = count + 1
+        }
+    }
+    return count
+}
+fn check_memory(memo, namespace) {
+    assert memo.schema == "syn-agent.memory/v3" and len(memo) == 11, "unknown memory schema"
+    assert memo.namespace == namespace, "foreign agent memory namespace"
+    assert type(memo.clock) == "int" and memo.clock >= 0, "logical clock"
+    assert type(memo.round) == "int" and memo.round >= 0 and memo.round <= 1000000000, "policy round"
+    assert type(memo.facts) == "list" and type(memo.forgotten) == "list" and type(memo.episodes) == "list" and type(memo.samples) == "list", "memory collections"
+    assert type(memo.weights) == "list" and len(memo.weights) == 8, "weight shape"
+    for weight in memo.weights { assert type(weight) == "int" and weight >= -4096 and weight <= 4096, "weight domain" }
+    assert len(memo.facts) <= 128 and len(memo.forgotten) <= 128, "fact budget"
+    assert len(memo.episodes) <= 64 and len(memo.samples) <= 128, "experience budget"
+    assert type(memo.traces) == "list" and len(memo.traces) <= 128, "effect trace budget"
+    let trace_keys = []
+    for trace in memo.traces {
+        assert type(trace) == "dict" and len(trace) == 9 and trace.schema == "syn-agent.effect-trace/v1", "effect trace shape"
+        assert type(trace.key) == "str" and len(trace.key) > 0 and len(trace.key) <= 128, "effect trace key"
+        assert not has(trace_keys,trace.key) and not has(memo.forgotten,trace.key), "duplicate or erased effect trace"
+        trace_keys = trace_keys + [trace.key]
+        assert type(trace.verified_success) == "bool" and type(trace.verified_failure) == "bool" and type(trace.unverified) == "bool", "effect flags"
+        assert trace.verified_success or trace.verified_failure or trace.unverified, "empty effect trace"
+        assert type(trace.details_retained) == "bool" and type(trace.execution_authority) == "bool" and trace.details_retained == false and trace.execution_authority == false, "trace grants no replay or execution"
+        assert trace.hint == effect_hint(trace.verified_success,trace.verified_failure,trace.unverified), "effect hint differs"
+        assert type(trace.tick) == "int" and trace.tick > 0 and trace.tick <= memo.clock, "effect trace time"
+    }
+    let forgotten_keys = []
+    for key in memo.forgotten {
+        assert type(key) == "str" and len(key) > 0 and len(key) <= 128, "tombstone key"
+        assert not has(forgotten_keys,key), "duplicate tombstone"
+        forgotten_keys = forgotten_keys + [key]
+    }
+    let identities = []
+    for fact in memo.facts {
+        assert not has(identities,fact.id), "duplicate fact identity"
+        identities = identities + [fact.id]
+        assert not has(memo.forgotten,fact.key), "forgotten fact restored"
+        assert type(fact.key) == "str" and len(fact.key) > 0 and len(fact.key) <= 128, "fact key"
+        assert type(fact.value) == "str" and len(fact.value) <= 1024, "fact value"
+        assert fact.visibility == "LOCAL_ONLY", "memory cannot be public"
+        assert type(fact.tick) == "int" and fact.tick > 0 and fact.tick <= memo.clock, "fact time"
+        assert type(fact.id) == "str" and len(fact.id) > 0 and len(fact.id) <= 128, "fact identity"
+        valid_hash(fact.source)
+        if fact.replaces != "" {
+            let predecessor = false
+            for older in memo.facts {
+                if older.id == fact.replaces and older.key == fact.key and older.tick < fact.tick { predecessor = true }
+            }
+            assert predecessor, "invalid correction lineage"
+        }
+    }
+    let episode_ids = []
+    for episode in memo.episodes {
+        assert type(episode) == "dict" and len(episode) == 13 + extension_count(episode), "episode shape"
+        assert not has(episode_ids,episode.id), "duplicate episode"
+        episode_ids = episode_ids + [episode.id]
+        valid_vector(episode.features)
+        valid_hash(episode.task)
+        valid_hash(episode.proposal)
+        assert not has(memo.forgotten,episode.task), "forgotten episode restored"
+        assert type(episode.tick) == "int" and episode.tick > 0 and episode.tick <= memo.clock, "episode time"
+        assert episode.decision == "SUBMIT" or episode.decision == "DECLINE", "episode decision"
+        assert episode.outcome == "PROPOSED" or episode.outcome == "VERIFIED_SUCCESS" or episode.outcome == "VERIFIED_FAILURE", "episode outcome"
+        if episode.outcome != "PROPOSED" { valid_hash(episode.source) }
+        check_selection(episode,memo.forgotten)
+    }
+    let sample_ids = []
+    for sample in memo.samples {
+        assert type(sample) == "dict" and len(sample) == 10 + extension_count(sample), "sample shape"
+        assert not has(sample_ids,sample.id), "duplicate training evidence"
+        sample_ids = sample_ids + [sample.id]
+        assert type(sample.label) == "int" and (sample.label == 1 or sample.label == -1), "training label"
+        valid_vector(sample.features)
+        valid_hash(sample.source)
+        valid_hash(sample.task)
+        valid_hash(sample.proposal)
+        assert sample.id == sample.source, "training evidence identity"
+        assert not has(memo.forgotten,sample.task), "forgotten training restored"
+        check_selection(sample,memo.forgotten)
+        check_program_evidence(memo,sample)
+    }
+    for row in memo.episodes + memo.samples {
+        if has(row,"composition") { composition_origin(row,memo) }
+    }
+    assert memo.weights == train(memo.samples), "weights do not match retained evidence"
+    assert memo.policy_weights == policy_weights(memo.samples), "policy weights do not match retained evidence"
+}

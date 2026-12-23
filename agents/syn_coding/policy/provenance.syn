@@ -1,0 +1,156 @@
+// Pairs sharing a descriptor template provide evidence for varying its
+// inputs. Retain the source identities, never a copy of the source text.
+fn template(a,b) {
+    if len(a) != 2 or len(b) != 2 or a == b { return false }
+    for i in [0,1] {
+        let x = a[i][1]
+        let y = b[i][1]
+        if x[2] != y[2] or x[3] != y[3] or (x[1] == -1) != (y[1] == -1) { return false }
+    }
+    return true
+}
+fn two_terms(terms) {
+    return [[terms[0],terms[1]],[terms[0],terms[2]],[terms[1],terms[2]]]
+}
+fn family_version(terms,a,b) {
+    let schema = "list.composition/v3"
+    for pair in two_terms(terms) {
+        for parent in [a,b] {
+            if pair == parent { return "list.composition/v1" }
+            if pair[0][1] == parent[0][1] and pair[1][1] == parent[1][1] and (pair[0] == parent[0] or pair[1] == parent[1]) {
+                schema = "list.composition/v2"
+            }
+        }
+    }
+    return schema
+}
+fn check_composition(row) {
+    if not has(row,"composition") { return true }
+    assert row.procedure == "public" and has(row,"basis_keys") and len(row.basis_keys) == 2 and not has(row,"list_stage") and not has(row,"rule") and not has(row,"recipe") and not has(row,"pattern"), "composition ownership"
+    let c = row.composition
+    assert type(c) == "dict" and len(c) == 3 and type(c.parents) == "list" and len(c.parents) == 2, "composition references"
+    assert type(c.terms) == "list" and len(c.terms) == 3, "composition shape"
+    for pair in two_terms(c.terms) { validate_feature_stage({"schema":"list.feature/v1","terms":pair}) }
+    return true
+}
+fn is_feature(s) {
+    if not has(s,"list_stage") { return false }
+    return s.list_stage.schema == "list.feature/v1"
+}
+// A schema-valid replacement can still change a learned formula. Cross-check
+// the two retained records before either can influence research. Compaction
+// may remove an episode but leaves a trace that bars reuse of its basis.
+fn check_program_evidence(memo,sample) {
+    if not is_feature(sample) and not has(sample,"composition") { return true }
+    let found = false
+    for ep in memo.episodes {
+        if ep.source == sample.source {
+            assert not found and ep.decision == "SUBMIT", "ambiguous program evidence"
+            assert ep.task == sample.task and ep.proposal == sample.proposal, "unbound program evidence"
+            let expected = "VERIFIED_SUCCESS"
+            if sample.label < 0 { expected = "VERIFIED_FAILURE" }
+            assert ep.outcome == expected, "contradictory program outcome"
+            if is_feature(sample) {
+                assert is_feature(ep) and ep.list_stage == sample.list_stage, "changed feature evidence"
+            } else {
+                assert ep.composition == sample.composition and ep.basis_keys == sample.basis_keys, "changed composition evidence"
+            }
+            found = true
+        }
+    }
+    if found { return true }
+    for trace in memo.traces {
+        if depends_on(sample,trace.key) { return true }
+    }
+    assert false, "missing program episode"
+}
+fn composition_origin(row,memo) {
+    let c = row.composition
+    let parents = []
+    for i in [0,1] {
+        for s in memo.samples {
+            if s.source == c.parents[i] and s.task == row.basis_keys[i] and s.label == 1 and is_feature(s) and independent_lesson(s,row) {
+                parents = parents + [s]
+            }
+        }
+    }
+    assert len(parents) == 2 and independent_lesson(parents[0],parents[1]), "unbound composition"
+    let a = parents[0].list_stage.terms
+    let b = parents[1].list_stage.terms
+    if c.schema == "list.composition/v4" {
+        assert parameter_origin(c.terms,a,b), "unbound parameter"
+        return parents
+    }
+    assert template(a,b) and c.schema == family_version(c.terms,a,b), "invalid composition family"
+    return parents
+}
+fn quarantined(memo,terms) {
+    for s in memo.samples {
+        if s.label < 0 {
+            if is_feature(s) { if s.list_stage.terms == terms { return true } }
+            if has(s,"composition") { if s.composition.terms == terms { return true } }
+        }
+    }
+    return false
+}
+fn reusable_composition(s,memo,target) {
+    if not has(s,"composition") { return false }
+    if s.task == target or has(s.basis_keys,target) or not live_lesson(s,memo) { return false }
+    if quarantined(memo,s.composition.terms) { return false }
+    for parent in composition_origin(s,memo) {
+        if not live_lesson(parent,memo) or quarantined(memo,parent.list_stage.terms) { return false }
+    }
+    return true
+}
+fn verified_compositions(memo,target,rows) {
+    let matches = []
+    for s in memo.samples {
+        if reusable_composition(s,memo,target) {
+            let c = s.composition
+            let fresh = true
+            if len(matches) > 0 { fresh = matches[0].terms != c.terms }
+            if fresh and feature_consistent(c.terms,rows,true) {
+                matches = matches + [{"terms":c.terms,"source":s.source,"task":s.task,"keys":s.basis_keys,"parents":c.parents}]
+                if len(matches) == 2 { return matches }
+            }
+        }
+    }
+    return matches
+}
+fn teachers(memo,target) {
+    let rows = []
+    for s in memo.samples {
+        if is_feature(s) and s.task != target and live_lesson(s,memo) {
+            if not quarantined(memo,s.list_stage.terms) { rows = rows + [s] }
+        }
+    }
+    return rows
+}
+fn anchors(rows) {
+    for i in range(len(rows)) {
+        for j in range(i+1,len(rows)) {
+            if independent_lesson(rows[i],rows[j]) and template(rows[i].list_stage.terms,rows[j].list_stage.terms) {
+                return [rows[i],rows[j]]
+            }
+        }
+    }
+    return []
+}
+// Rebuild the training set at each transition. A submitted proposal
+// cannot teach itself. Negative, erased and compacted sources do not vote.
+fn operation_programs(memo,target,parents,history) {
+    let programs = [parents[0].list_stage.terms,parents[1].list_stage.terms]
+    for s in memo.samples {
+        if reusable_composition(s,memo,target) {
+            let terms = s.composition.terms
+            if not has(programs,terms) { programs = programs + [terms] }
+            if len(programs) == 8 { return programs }
+        }
+    }
+    for row in history {
+        let terms = row.list_stage.terms
+        if not has(programs,terms) { programs = programs + [terms] }
+        if len(programs) == 8 { return programs }
+    }
+    return programs
+}

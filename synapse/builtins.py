@@ -10,7 +10,9 @@ import time
 import uuid
 from typing import Any, List, Dict, Optional, Mapping, TYPE_CHECKING
 
+from .pure_operations import PURE_OPERATIONS
 from .program_state import detached
+from .syn_action import run_syn
 
 if TYPE_CHECKING:
     from .llm import LLMGateway, LLMResult, PrivacyContext
@@ -217,7 +219,32 @@ class Memory:
     def __init__(self, capacity: int = 100):
         self.short_term = []
         self.long_term = {}
+        self._blocks = {}
         self.capacity = capacity
+
+    def block_write(self, label: str, value: str, limit=None, truncate=False) -> str:
+        if type(label) is not str or not label.strip() or type(value) is not str:
+            raise ValueError("expected a nonblank label and string value")
+        if limit is None:
+            limit = self._blocks.get(label, {}).get("limit", 500)
+        if type(limit) is not int or limit <= 0 or type(truncate) is not bool:
+            raise ValueError("expected a positive integer limit and a boolean truncate flag")
+        if len(value) > limit and not truncate:
+            raise ValueError(f"block exceeds limit {limit} (requested {len(value)})")
+        self._blocks[label] = {"value": value[:limit], "limit": limit}
+        return self._blocks[label]["value"]
+
+    def block_read(self, label: str) -> str:
+        if label not in self._blocks:
+            raise KeyError(f"unknown block, available labels: {sorted(self._blocks)}")
+        return self._blocks[label]["value"]
+
+    def block_delete(self, label: str) -> bool:
+        return self._blocks.pop(label, None) is not None
+
+    def block_list(self) -> list:
+        return [{"label": label, "limit": item["limit"], "length": len(item["value"])}
+                for label, item in sorted(self._blocks.items())]
 
     def read(self, key: Optional[str] = None) -> Any:
         if key is None:
@@ -252,13 +279,14 @@ class Memory:
 
     def program_data(self) -> tuple:
         """The containers holding the records: the program's data a transaction or a guard captures."""
-        return (self.short_term, self.long_term)
+        return (self.short_term, self.long_term, self._blocks)
 
     def to_dict(self) -> Dict[str, Any]:
         return detached({
             "short_term": self.short_term,
             "long_term": self.long_term,
             "capacity": self.capacity,
+            **({"blocks": {"version": 1, "entries": self._blocks}} if self._blocks else {}),
         })
 
     @classmethod
@@ -266,6 +294,16 @@ class Memory:
         memory = cls(capacity=data.get("capacity", 100))
         memory.short_term.extend(detached(data.get("short_term", [])))
         memory.long_term.update(detached(data.get("long_term", {})))
+        if "blocks" in data:
+            blocks = data["blocks"]
+            if type(blocks) is not dict or type(blocks.get("version")) is not int or blocks["version"] != 1:
+                raise ValueError("unsupported memory blocks version")
+            if type(blocks.get("entries")) is not dict:
+                raise ValueError("invalid memory block entries")
+            for label, item in blocks["entries"].items():
+                if type(item) is not dict or type(item.get("limit")) is not int:
+                    raise ValueError("invalid memory block record")
+                memory.block_write(label, item.get("value"), item["limit"])
         return memory
 
 class AgentRuntime:
@@ -284,8 +322,19 @@ class AgentRuntime:
             except:
                 pass
         self.llm = LLMBackend(model)
+        from .llm.mcp import MCPToolRegistry
+        self._mcp = MCPToolRegistry()
         self.tools = {}
         self.env = None  # Will be set by interpreter
+
+    def register_mcp_tool(self, name, description, input_schema, handler):
+        self._mcp.register(name, description, input_schema, handler)
+
+    def tools_list(self):
+        return self._mcp.list_tools()
+
+    def tools_call(self, name, arguments):
+        return self._mcp.call(name, arguments)
 
     def register_tool(self, name: str, fn):
         self.tools[name] = fn
@@ -378,6 +427,8 @@ class DurablePromise:
 
 # Встроенные функции языка
 BUILTINS = {
+    **PURE_OPERATIONS,
+    "run_syn": run_syn,
     "print": lambda *args: print(*args),
     "len": lambda x: len(x),
     "range": lambda *args: list(range(*args)),

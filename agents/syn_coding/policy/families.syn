@@ -86,3 +86,92 @@ fn local_family(basis,labels,parents,flexible) {
     }
     return {"count":count,"first":first,"guide":guide,"plans":plans}
 }
+
+// Infer one free coefficient. Both unary terms must have shared the same
+// input in each teacher. Preserve the transforms and the other coefficient.
+fn parameter_shape(a,b) {
+    if len(a) != 2 or len(b) != 2 { return [] }
+    let slot = -1
+    for i in [0,1] {
+        let f = a[i][1]
+        if f != b[i][1] or f[1] != -1 or f[3] != 1 or f[0] != a[0][1][0] { return [] }
+        if a[i][0] != b[i][0] {
+            if slot >= 0 { return [] }
+            slot = i
+        }
+    }
+    if slot < 0 { return [] }
+    return [slot,a[0][1][2],a[1][1][2],a[1-slot][0]]
+}
+fn parameter_pairs(shape,space) {
+    let result = []
+    for f in space {
+        if f[1] == -1 and f[2] == shape[1] and f[3] == 1 {
+            let g = [f[0],-1,shape[2],1]
+            if has(space,g) {
+                for k in [-2,-1,1,2] {
+                    let gains = [k,shape[3]]
+                    if shape[0] == 1 { gains = [shape[3],k] }
+                    result = result + [[[gains[0],f],[gains[1],g]]]
+                }
+            }
+        }
+    }
+    return result
+}
+fn parameter_origin(terms,a,b) {
+    let shape = parameter_shape(a,b)
+    if len(shape) == 0 { return false }
+    let pairs = parameter_pairs(shape,feature_space())
+    for pair in two_terms(terms) { if has(pairs,pair) { return true } }
+    return false
+}
+// Each pair binds both terms to one input. Distinct bindings have disjoint
+// descriptors, so a triple has at most one derivation in this family.
+fn parameter_pool(basis,labels,pairs) {
+    let blocks = []
+    let size = 0
+    let best = []
+    for pair in pairs {
+        let a = action_id(basis,pair[0])
+        let b = action_id(basis,pair[1])
+        let residual = vsub(vsub(labels,basis.vectors[a]),basis.vectors[b])
+        let ids = []
+        for id in basis.order {
+            if basis.starts[id] != basis.starts[a] and basis.starts[id] != basis.starts[b] and basis.vectors[id] == residual {
+                ids = ids + [id]
+                let rank = [0-basis.scores[a]-basis.scores[b]-basis.scores[id],a,b,id]
+                if len(best) == 0 or rank < best { best = rank }
+            }
+        }
+        if len(ids) > 0 {
+            size = size + len(ids)
+            blocks = blocks + [[ids,a,b]]
+        }
+    }
+    let proposal = []
+    if size > 0 { proposal = decode_terms(basis,sorted([best[1],best[2],best[3]])) }
+    return {"size":size,"blocks":blocks,"atoms":basis.atoms,"proposal":proposal}
+}
+fn induce_parameter(history,basis,labels,space) {
+    let seen = []
+    for i in range(len(history)) {
+        for j in range(i+1,len(history)) {
+            let a = history[i]
+            let b = history[j]
+            if independent_lesson(a,b) {
+                let shape = parameter_shape(a.list_stage.terms,b.list_stage.terms)
+                if len(shape) > 0 and not has(seen,shape) {
+                    seen = seen + [shape]
+                    let pairs = parameter_pairs(shape,space)
+                    let family = parameter_pool(basis,labels,pairs)
+                    if family.size > 0 {
+                        return {"reason":"","shape":shape,"pairs":pairs,"family":family,"parents":[a,b]}
+                    }
+                }
+            }
+        }
+    }
+    if len(seen) == 0 { return {"reason":"NO_PARAMETER_TEMPLATE"} }
+    return {"reason":"NO_PARAMETER_FIT"}
+}

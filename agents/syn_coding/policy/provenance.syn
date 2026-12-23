@@ -77,6 +77,10 @@ fn composition_origin(row,memo) {
     assert len(parents) == 2 and independent_lesson(parents[0],parents[1]), "unbound composition"
     let a = parents[0].list_stage.terms
     let b = parents[1].list_stage.terms
+    if c.schema == "list.composition/v4" {
+        assert parameter_origin(c.terms,a,b), "unbound parameter"
+        return parents
+    }
     assert template(a,b) and c.schema == family_version(c.terms,a,b), "invalid composition family"
     return parents
 }

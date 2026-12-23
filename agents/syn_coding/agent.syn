@@ -1982,7 +1982,7 @@ fn list_lesson(text, statement, path, lf) {
     let discover = statement == prefix + " from generated feature examples."
     let scan = statement == prefix + " from verified feature operations."
     let strategy = ""
-    for choice in ["audited","ranked","composed","adaptive","expanding"] {
+    for choice in ["audited","ranked","composed","adaptive","expanding","hybrid"] {
         if statement == prefix + " from " + choice + " feature operations." { strategy = choice }
     }
     if strategy != "" { discover = true }
@@ -2719,6 +2719,10 @@ fn composition_origin(row,memo) {
     assert len(parents) == 2 and independent_lesson(parents[0],parents[1]), "unbound composition"
     let a = parents[0].list_stage.terms
     let b = parents[1].list_stage.terms
+    if c.schema == "list.composition/v4" {
+        assert parameter_origin(c.terms,a,b), "unbound parameter"
+        return parents
+    }
     assert template(a,b) and c.schema == family_version(c.terms,a,b), "invalid composition family"
     return parents
 }
@@ -2929,6 +2933,29 @@ fn inherited_scope(pool,plans) {
     return {"count":count,"rival":rival}
 }
 
+// Read evenly spaced indices from the compressed inventory. A large
+// partially observed space must still include rivals outside the family.
+// The original inventory remains authoritative for uniqueness.
+fn probe_panel(pool,limit) {
+    if pool.size <= limit { return pool }
+    let blocks = []
+    let seen = 0
+    let next = 0
+    for block in pool.blocks {
+        let end = seen+len(block[0])
+        let ids = []
+        while next < limit and int((2*next+1)*pool.size/(2*limit)) < end {
+            let index = int((2*next+1)*pool.size/(2*limit))-seen
+            ids = ids+[block[0][index]]
+            next = next+1
+        }
+        if len(ids) > 0 { blocks = blocks+[[ids,block[1],block[2]]] }
+        seen = end
+    }
+    assert seen == pool.size and next == limit, "panel coverage"
+    return {"size":limit,"blocks":blocks,"atoms":pool.atoms}
+}
+
 // policy/families.syn
 fn operation_logit(basis,id,labels) {
     let x = operation_input(basis.atoms[id],basis.vectors[id],labels)
@@ -3017,6 +3044,95 @@ fn local_family(basis,labels,parents,flexible) {
         }
     }
     return {"count":count,"first":first,"guide":guide,"plans":plans}
+}
+
+// Infer one free coefficient. Both unary terms must have shared the same
+// input in each teacher. Preserve the transforms and the other coefficient.
+fn parameter_shape(a,b) {
+    if len(a) != 2 or len(b) != 2 { return [] }
+    let slot = -1
+    for i in [0,1] {
+        let f = a[i][1]
+        if f != b[i][1] or f[1] != -1 or f[3] != 1 or f[0] != a[0][1][0] { return [] }
+        if a[i][0] != b[i][0] {
+            if slot >= 0 { return [] }
+            slot = i
+        }
+    }
+    if slot < 0 { return [] }
+    return [slot,a[0][1][2],a[1][1][2],a[1-slot][0]]
+}
+fn parameter_pairs(shape,space) {
+    let result = []
+    for f in space {
+        if f[1] == -1 and f[2] == shape[1] and f[3] == 1 {
+            let g = [f[0],-1,shape[2],1]
+            if has(space,g) {
+                for k in [-2,-1,1,2] {
+                    let gains = [k,shape[3]]
+                    if shape[0] == 1 { gains = [shape[3],k] }
+                    result = result + [[[gains[0],f],[gains[1],g]]]
+                }
+            }
+        }
+    }
+    return result
+}
+fn parameter_origin(terms,a,b) {
+    let shape = parameter_shape(a,b)
+    if len(shape) == 0 { return false }
+    let pairs = parameter_pairs(shape,feature_space())
+    for pair in two_terms(terms) { if has(pairs,pair) { return true } }
+    return false
+}
+// Each pair binds both terms to one input. Distinct bindings have disjoint
+// descriptors, so a triple has at most one derivation in this family.
+fn parameter_pool(basis,labels,pairs) {
+    let blocks = []
+    let size = 0
+    let best = []
+    for pair in pairs {
+        let a = action_id(basis,pair[0])
+        let b = action_id(basis,pair[1])
+        let residual = vsub(vsub(labels,basis.vectors[a]),basis.vectors[b])
+        let ids = []
+        for id in basis.order {
+            if basis.starts[id] != basis.starts[a] and basis.starts[id] != basis.starts[b] and basis.vectors[id] == residual {
+                ids = ids + [id]
+                let rank = [0-basis.scores[a]-basis.scores[b]-basis.scores[id],a,b,id]
+                if len(best) == 0 or rank < best { best = rank }
+            }
+        }
+        if len(ids) > 0 {
+            size = size + len(ids)
+            blocks = blocks + [[ids,a,b]]
+        }
+    }
+    let proposal = []
+    if size > 0 { proposal = decode_terms(basis,sorted([best[1],best[2],best[3]])) }
+    return {"size":size,"blocks":blocks,"atoms":basis.atoms,"proposal":proposal}
+}
+fn induce_parameter(history,basis,labels,space) {
+    let seen = []
+    for i in range(len(history)) {
+        for j in range(i+1,len(history)) {
+            let a = history[i]
+            let b = history[j]
+            if independent_lesson(a,b) {
+                let shape = parameter_shape(a.list_stage.terms,b.list_stage.terms)
+                if len(shape) > 0 and not has(seen,shape) {
+                    seen = seen + [shape]
+                    let pairs = parameter_pairs(shape,space)
+                    let family = parameter_pool(basis,labels,pairs)
+                    if family.size > 0 {
+                        return {"reason":"","shape":shape,"pairs":pairs,"family":family,"parents":[a,b]}
+                    }
+                }
+            }
+        }
+    }
+    if len(seen) == 0 { return {"reason":"NO_PARAMETER_TEMPLATE"} }
+    return {"reason":"NO_PARAMETER_FIT"}
 }
 
 // policy/probe_network.syn
@@ -3162,6 +3278,105 @@ fn operation_network(basis,programs) {
         for pair in pairs { net = rank_update(net,pair[0],pair[1]) }
     }
     return net
+}
+
+// The readout is fitted to simulation costs, never to held-out answers.
+// Keep every third signal for a comparison against the training mean.
+fn probe_readout(inputs,targets) {
+    let total = 0
+    let count = 0
+    let train = []
+    let labels = []
+    for i in range(len(inputs)) {
+        if i%3 != 2 {
+            total = total+targets[i]
+            count = count+1
+            train = train+[inputs[i]]
+            labels = labels+[targets[i]]
+        }
+    }
+    // Fit a ridge readout. Identity rows also handle collinear activations.
+    let width = len(inputs[0])
+    for i in range(width) {
+        train = train + [[0]*i+[1]+[0]*(width-i-1)]
+        labels = labels + [0]
+    }
+    let weights = []
+    for ratio in least_squares(train,labels) {
+        weights = weights + [int(256*ratio[0]/ratio[1])]
+    }
+    let loss = 0
+    let baseline = 0
+    let scores = []
+    for i in range(len(inputs)) {
+        let prediction = dot(weights,inputs[i])
+        scores = scores + [prediction]
+        if i%3 == 2 {
+            loss = loss + abs(prediction-256*targets[i])*count
+            baseline = baseline + 256*abs(total-targets[i]*count)
+        }
+    }
+    if loss >= baseline { scores = [0]*len(inputs) }
+    return {"active":loss < baseline,"loss":loss,"baseline":baseline,"scores":scores}
+}
+
+// Fixed opposite ReLU channels on the induced operations. Re-evaluate
+// confirmed compositions from this family on every probe after feedback.
+// The output predicts how many ordered pairs an observation separates.
+fn parameter_predictor(pairs,probes,replay) {
+    let inputs = []
+    let targets = []
+    for xs in probes {
+        let responses = []
+        let positive = []
+        let negative = []
+        for pair in pairs+replay {
+            let y = feature_trace(pair,xs,0,false)
+            responses = responses + [y]
+            positive = positive + [max(0,y)]
+            negative = negative + [max(0,-y)]
+        }
+        let x = [1,sum(clip(positive,0,1)),sum(clip(negative,0,1)),sum(positive)+sum(negative),max(responses),-min(responses)]
+        inputs = inputs+[x]
+        targets = targets+[len(responses)*len(responses)-collisions(responses)[0]]
+    }
+    return probe_readout(inputs,targets)
+}
+
+// Estimate residual ambiguity after a second, answer-dependent probe.
+// Supervise on small deterministic subproblems of the current inventory.
+// Scoring a full continuation for every possible first probe is expensive.
+// The learned shortlist always competes against the mathematical shortlist.
+fn future_predictor(table,probes,prior,math) {
+    let n = len(table[0])
+    let width = min(n,64)
+    let sample = []
+    for row in table {
+        let ys = []
+        for i in range(width) { ys = ys+[row[int((2*i+1)*n/(2*width))]] }
+        sample = sample+[ys]
+    }
+    let follow = []
+    let names = []
+    for j in range(min(3,len(math))) {
+        let index = math[j][2]
+        follow = follow+[sample[index]]
+        names = names+[probes[index]]
+    }
+    let targets = []
+    let inputs = []
+    for i in range(len(table)) {
+        let ys = sample[i]
+        let now = collisions(ys)
+        let cost = lookahead(ys,follow,names).cost
+        // Hinge units distinguish broad splits from near-singletons.
+        let excess = now[0]-width
+        let peak = now[1]-1
+        let response = int(prior.scores[i]/256)
+        inputs = inputs+[[1,excess,peak,max(0,excess-width),max(0,peak-4),max(0,response)]]
+        targets = targets+[cost[0]-width]
+    }
+    return probe_readout(inputs,targets)
 }
 
 // policy/experiments.syn
@@ -3370,6 +3585,127 @@ fn design_question(lesson,pool,first,second,teachers,coverage,room) {
     return feature_question(lesson.rows,obs)
 }
 
+// Re-rank affordable plans using conditional second actions. The network
+// proposes probes. Their value is measured on the same survivors as the
+// greedy baseline. Full and last-slot decisions retain the one-step score.
+fn hybrid_plan(table,probes,math,net,room) {
+    let greedy = math[0][2]
+    let result = {"index":greedy,"horizon":1,"trials":0,"continuations":0,"cost":[],"predictive":false,"loss":0,"baseline":0}
+    if room < 2 or math[0][1] == 1 { return result }
+    let order = []
+    for row in math {
+        let i = row[2]
+        order = order+[[0-net.scores[i],i]]
+    }
+    let first = []
+    let second = []
+    let n = len(table[0])
+    // All pairs for small inventories. Otherwise include the strongest
+    // mathematical alternatives even when the network is poorly calibrated.
+    if n <= 24 {
+        for row in math { first = first+[row[2]] second = second+[row[2]] }
+    } else {
+        for j in range(min(3,len(math))) {
+            first = first+[math[j][2]]
+            second = second+[math[j][2]]
+        }
+        let value = future_predictor(table,probes,net,math)
+        result.predictive = value.active
+        result.loss = value.loss
+        result.baseline = value.baseline
+        if value.active {
+            let priority = []
+            for row in math {
+                let i = row[2]
+                priority = priority+[[max(0,value.scores[i]),row[0],i]]
+            }
+            priority = sorted(priority)
+            for j in range(min(3,len(priority))) {
+                let i = priority[j][2]
+                if not has(first,i) { first = first+[i] }
+            }
+        }
+        if net.active {
+            let ranked = sorted(order)
+            for j in range(min(3,len(ranked))) {
+                let i = ranked[j][1]
+                if not has(second,i) { second = second+[i] }
+                if not has(first,i) { first = first+[i] }
+            }
+        }
+        if n <= 128 {
+            second = []
+            for row in math { second = second+[row[2]] }
+        }
+    }
+    let next_table = []
+    let next_probes = []
+    for j in second {
+        next_table = next_table+[table[j]]
+        next_probes = next_probes+[probes[j]]
+    }
+    let best = []
+    for i in first {
+        let future = lookahead(table[i],next_table,next_probes)
+        let rank = future.cost+collisions(table[i])+[i]
+        if len(best) == 0 or rank < best {
+            best = rank
+            result.index = i
+            result.cost = future.cost
+        }
+    }
+    result.horizon = 2
+    result.trials = len(first)
+    result.continuations = len(second)
+    return result
+}
+fn hybrid_question(lesson,pool,learned,replay,coverage,room) {
+    if room < 1 { return lag_failure("EXAMPLE_LIMIT") }
+    let probes = signals()
+    let space = feature_space()
+    let measured = pool
+    let scope = "global"
+    if not pool.full and pool.size > 3072 {
+        measured = probe_panel(pool,1024)
+        scope = "global_sample"
+    }
+    let math = []
+    let table = []
+    for i in range(len(probes)) {
+        let row = feature_row(space,probes[i])
+        let cost = []
+        if pool.full {
+            cost = opening_cost(row,pool.depth,pool.size)
+        } else {
+            let outputs = predictions(measured,row)
+            cost = collisions(outputs)
+            table = table+[outputs]
+        }
+        if cost[1] < measured.size { math = math+[cost+[i]] }
+    }
+    if len(math) == 0 { return lag_failure("UNSEPARATED_FEATURES") }
+    math = sorted(math)
+    let greedy = math[0][2]
+    let forecast = {"index":greedy,"horizon":1,"trials":0,"continuations":0,"cost":[],"predictive":false,"loss":0,"baseline":0}
+    let net = {"active":false,"loss":0,"baseline":0,"scores":[0]*len(probes)}
+    if not pool.full and room >= 2 and math[0][1] > 1 {
+        if measured.size > 24 { net = parameter_predictor(learned.pairs,probes,replay) }
+        forecast = hybrid_plan(table,probes,math,net,room)
+    }
+    let xs = probes[forecast.index]
+    let first = learned.family.proposal
+    let x = feature_trace(first,xs,0,false)
+    let second = disagreement(measured,feature_row(space,xs),x)
+    let y = feature_trace(second,xs,0,false)
+    assert x != y, "uninformative probe"
+    coverage.horizon = forecast.horizon
+    let design = {"scope":scope,"measured":measured.size,"greedy":probes[greedy],"evaluated":len(probes),"neural":net.active,"replayed":len(replay),"loss":net.loss,"baseline":net.baseline,"forecast":forecast}
+    for row in math {
+        if row[2] == forecast.index { design.sum_squares = row[0] design.worst = row[1] }
+    }
+    return feature_question(lesson.rows,{"kind":"feature_experiment","phase":"separate","a":xs,"b":0,"first":first,"second":second,"first_value":x,"second_value":y,"design":design,"coverage":coverage,"shape":learned.shape})
+}
+
 // policy/research.syn
 fn investigate(lesson,memo,target) {
     let labels = []
@@ -3386,6 +3722,7 @@ fn investigate(lesson,memo,target) {
     let basis = signed_basis(space,columns)
     let depth = 2
     let history = teachers(memo,target)
+    if lesson.strategy == "hybrid" { return hybrid_search(lesson,history,basis,labels,space,memo,target,room) }
     let parents = []
     let local = {"count":0,"first":[]}
     let hybrid = lesson.strategy == "adaptive" or lesson.strategy == "expanding"
@@ -3463,6 +3800,51 @@ fn investigate(lesson,memo,target) {
     obs.evidence_refs = [parents[0].source,parents[1].source]
     result.composition = {"schema":version,"terms":terms,"parents":obs.evidence_refs}
     return result
+}
+
+// Private experience only. No pending or failed episode may train the
+// forecast. Reconstruct the examples so that erasure needs no cache purge.
+fn hybrid_replay(memo,target,parents) {
+    let history = []
+    let refs = [parents[0].source,parents[1].source]
+    for s in memo.samples {
+        if has(s,"composition") {
+            if s.composition.schema == "list.composition/v4" and s.composition.parents == refs and reusable_composition(s,memo,target) and not has(history,s.composition.terms) {
+                history = history+[s.composition.terms]
+                if len(history) == 8 { return history }
+            }
+        }
+    }
+    return history
+}
+fn hybrid_search(lesson,history,basis,labels,space,memo,target,room) {
+    let learned = induce_parameter(history,basis,labels,space)
+    if learned.reason != "" { return lag_failure(learned.reason) }
+    let parents = learned.parents
+    let a = parents[0]
+    let b = parents[1]
+    // Global enumeration can veto a local result. It cannot supply a
+    // missing derivation. Neither controls nor scores remove rivals.
+    let pool = inventory(basis,labels,3,false)
+    let coverage = {"survivors":pool.size,"local":learned.family.size,"outside":pool.size-learned.family.size,"horizon":0}
+    assert coverage.outside >= 0, "family must be a subset of the grammar"
+    if pool.size > 1 {
+        let replay = hybrid_replay(memo,target,parents)
+        if learned.family.size > 1 {
+            let guided = guide_operations(basis,[a.list_stage.terms,b.list_stage.terms]+replay,labels)
+            learned.family = parameter_pool(guided,labels,learned.pairs)
+        }
+        return hybrid_question(lesson,pool,learned,replay,coverage,room)
+    }
+    let terms = learned.family.proposal
+    assert terms == witnesses(pool)[0] and feature_consistent(terms,working_rows(lesson),false), "parameter search disagreement"
+    if quarantined(memo,terms) { return lag_failure("FEATURE_QUARANTINED") }
+    let validation_result = validate_controls(lesson,terms,true)
+    if validation_result.reason != "" { return validation_result }
+    let refs = [a.source,b.source]
+    let obs = {"kind":"feature_synthesis","terms":terms,"shape":learned.shape,"evidence_refs":refs,"coverage":coverage}
+    let composition = {"schema":"list.composition/v4","terms":terms,"parents":refs}
+    return {"reason":"LOCAL_HYBRID_SYNTHESIS","observations":[obs],"features":terms,"keys":[a.task,b.task],"composition":composition}
 }
 
 // policy/feature_search.syn

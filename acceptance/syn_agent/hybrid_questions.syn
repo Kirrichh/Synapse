@@ -1,0 +1,45 @@
+// No labels are available until the policy has committed to a question.
+let history = test_parents()
+let problem = {"strategy":"hybrid","rows":[[[],0,0],[[],1,1],[[],2,2]],"scan":false}
+let finished = false
+let asked = []
+let neural = false
+let predictive = false
+let checks = 0
+for step in range(12) {
+    if not finished {
+        let response = investigate(problem,history,"c"*64)
+        if response.reason == "NEED_EXPERIMENT" {
+            let q = response.observations[0]
+            assert not has(asked,q.a), "repeated question"
+            asked = asked+[q.a]
+            if q.phase == "separate" {
+                assert q.first_value != q.second_value and q.design.evaluated == 30, "empty split"
+                if step == 0 {
+                    assert q.coverage.local == 1200 and q.coverage.survivors == 192924, "opening count"
+                    assert q.a == [0,0,-2,1,1] and q.design.sum_squares == 1049605124, "opening optimum"
+                }
+                if q.design.neural {
+                    assert q.design.loss < q.design.baseline and q.coverage.horizon == 2, "model gate"
+                    neural = true
+                }
+                if q.design.forecast.predictive {
+                    assert q.design.forecast.loss < q.design.forecast.baseline, "future validation"
+                    predictive = true
+                }
+                if step == 1 {
+                    assert q.design.greedy != q.a and q.design.forecast.cost == [14613,21], "lost conditional split"
+                    assert q.design.forecast.trials == 6 and q.design.forecast.continuations == 6, "shortlist"
+                }
+                print([q.a,q.coverage,q.design])
+            } else { checks = checks+1 }
+            problem.rows = problem.rows+[[q.a,q.b,answer(q.a,q.b,2)]]
+        } else {
+            assert response.reason == "LOCAL_HYBRID_SYNTHESIS" and checks == 2, "incomplete search"
+            assert response.features == [[1,[0,0,"raw",1]],[2,[4,-1,"raw",1]],[1,[4,-1,"abs",1]]], "wrong program"
+            finished = true
+        }
+    }
+}
+assert finished and neural and predictive, "hybrid inactive"
+print("hybrid questions passed")

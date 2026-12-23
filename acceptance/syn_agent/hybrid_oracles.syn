@@ -1,0 +1,87 @@
+// Fixed integer slices of 16 external functions from openai/human-eval,
+// blob 998d25196e17af24daf9b6cb3a975fe752528e46. Not the official metric.
+// The oracle never receives a seed. Inputs are shared across tasks, odd
+// length, with at least two distinct values and a prime. Only rows cross
+// the transition boundary. Refuse out-of-domain questions explicitly.
+fn numeric_label(id,xs) {
+    if len(xs) == 0 { return [] }
+    let ordered = sorted(xs)
+    let n = len(xs)
+    if id == 35 { return [ordered[n-1]] }
+    if id == 47 {
+        if n%2 == 0 { return [] }
+        return [ordered[int(n/2)]]
+    }
+    if id == 69 {
+        let best = -1
+        for x in xs {
+            if x < 1 { return [] }
+            let count = 0
+            for y in xs { if y == x { count = count+1 } }
+            if count >= x { best = max(best,x) }
+        }
+        return [best]
+    }
+    if id == 90 {
+        for x in ordered { if x > ordered[0] { return [x] } }
+        return []
+    }
+    if id == 94 {
+        let prime = 0
+        for x in xs {
+            if x >= 2 {
+                let ok = true
+                for d in range(2,x) { if x%d == 0 { ok = false } }
+                if ok { prime = max(prime,x) }
+            }
+        }
+        if prime == 0 { return [] }
+        let digits = 0
+        for c in str(prime) { digits = digits+int(c) }
+        return [digits]
+    }
+    if id == 114 {
+        let best = xs[0]
+        for i in range(n) {
+            let subtotal = 0
+            for j in range(i,n) {
+                subtotal = subtotal+xs[j]
+                best = min(best,subtotal)
+            }
+        }
+        return [best]
+    }
+    let result = 0
+    if id == 135 { result = -1 }
+    let sign = 1
+    for i in range(n) {
+        let x = xs[i]
+        if id == 73 and i < n-1-i and x != xs[n-1-i] { result = result+1 }
+        if id == 85 and i%2 == 1 and x%2 == 0 { result = result+x }
+        if id == 108 {
+            let s = str(abs(x))
+            let total = int(s[0])
+            if x < 0 { total = 0-total }
+            for j in range(1,len(s)) { total = total+int(s[j]) }
+            if total > 0 { result = result+1 }
+        }
+        if id == 121 and i%2 == 0 and abs(x)%2 == 1 { result = result+x }
+        if id == 128 {
+            if x == 0 { sign = 0 }
+            if x < 0 { sign = 0-sign }
+            result = result+abs(x)
+        }
+        if id == 133 { result = result+x*x }
+        if id == 135 and i > 0 { if x < xs[i-1] { result = i } }
+        if id == 142 {
+            if i%3 == 0 { result = result+x*x } else {
+                if i%4 == 0 { result = result+x*x*x } else { result = result+x }
+            }
+        }
+        if id == 146 and x > 10 {
+            if int(str(x)[0])%2 == 1 and x%2 == 1 { result = result+1 }
+        }
+        if id == 151 and x > 0 and x%2 == 1 { result = result+x*x }
+    }
+    return [sign*result]
+}

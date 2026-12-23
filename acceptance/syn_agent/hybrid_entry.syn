@@ -1,0 +1,20 @@
+// End-to-end LOCAL decision, retention and synthetic feedback. No host model.
+let input = test_rows(test_lesson(2).rows,"hybrid",agent_input.lf,agent_input.cr)
+let result = transition(input)
+assert result.action == "RETAIN_LOCAL" and result.review.reason == "LOCAL_HYBRID_SYNTHESIS", "entry route"
+assert len(result.candidate.diff_text) > 0 and result.candidate.touched_files == ["src/calc.py"], "candidate scope"
+input.memory = result.memory
+input.event.kind = "LOCAL_READY"
+input.event.invocation_id = "c"
+input.event.candidate = result.candidate
+input.event.proposal_sha256 = "c"*64
+let decision = transition(input)
+assert decision.action == "SUBMIT_LOCAL" and decision.decision_id == "c:0", "retention"
+let learned = receive_feedback(decision.memory,test_label("c"))
+check_memory(learned,"hybrid")
+let replay = hybrid_replay(learned,"d"*64,teachers(learned,"d"*64))
+assert len(replay) == 1, "missing local record"
+for xs in [[7,2,1,-3],[2,-7,4,0,6],[1],[],[3,-4,-1,5,0,1,5,-2,3,7]] {
+    assert feature_trace(replay[0],xs,-3,false) == answer(xs,-3,2), "unseen input"
+}
+print("hybrid entry passed")

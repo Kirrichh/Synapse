@@ -141,3 +141,102 @@ fn operation_network(basis,programs) {
     }
     return net
 }
+
+// The readout is fitted to simulation costs, never to held-out answers.
+// Keep every third signal for a comparison against the training mean.
+fn probe_readout(inputs,targets) {
+    let total = 0
+    let count = 0
+    let train = []
+    let labels = []
+    for i in range(len(inputs)) {
+        if i%3 != 2 {
+            total = total+targets[i]
+            count = count+1
+            train = train+[inputs[i]]
+            labels = labels+[targets[i]]
+        }
+    }
+    // Fit a ridge readout. Identity rows also handle collinear activations.
+    let width = len(inputs[0])
+    for i in range(width) {
+        train = train + [[0]*i+[1]+[0]*(width-i-1)]
+        labels = labels + [0]
+    }
+    let weights = []
+    for ratio in least_squares(train,labels) {
+        weights = weights + [int(256*ratio[0]/ratio[1])]
+    }
+    let loss = 0
+    let baseline = 0
+    let scores = []
+    for i in range(len(inputs)) {
+        let prediction = dot(weights,inputs[i])
+        scores = scores + [prediction]
+        if i%3 == 2 {
+            loss = loss + abs(prediction-256*targets[i])*count
+            baseline = baseline + 256*abs(total-targets[i]*count)
+        }
+    }
+    if loss >= baseline { scores = [0]*len(inputs) }
+    return {"active":loss < baseline,"loss":loss,"baseline":baseline,"scores":scores}
+}
+
+// Fixed opposite ReLU channels on the induced operations. Re-evaluate
+// confirmed compositions from this family on every probe after feedback.
+// The output predicts how many ordered pairs an observation separates.
+fn parameter_predictor(pairs,probes,replay) {
+    let inputs = []
+    let targets = []
+    for xs in probes {
+        let responses = []
+        let positive = []
+        let negative = []
+        for pair in pairs+replay {
+            let y = feature_trace(pair,xs,0,false)
+            responses = responses + [y]
+            positive = positive + [max(0,y)]
+            negative = negative + [max(0,-y)]
+        }
+        let x = [1,sum(clip(positive,0,1)),sum(clip(negative,0,1)),sum(positive)+sum(negative),max(responses),-min(responses)]
+        inputs = inputs+[x]
+        targets = targets+[len(responses)*len(responses)-collisions(responses)[0]]
+    }
+    return probe_readout(inputs,targets)
+}
+
+// Estimate residual ambiguity after a second, answer-dependent probe.
+// Supervise on small deterministic subproblems of the current inventory.
+// Scoring a full continuation for every possible first probe is expensive.
+// The learned shortlist always competes against the mathematical shortlist.
+fn future_predictor(table,probes,prior,math) {
+    let n = len(table[0])
+    let width = min(n,64)
+    let sample = []
+    for row in table {
+        let ys = []
+        for i in range(width) { ys = ys+[row[int((2*i+1)*n/(2*width))]] }
+        sample = sample+[ys]
+    }
+    let follow = []
+    let names = []
+    for j in range(min(3,len(math))) {
+        let index = math[j][2]
+        follow = follow+[sample[index]]
+        names = names+[probes[index]]
+    }
+    let targets = []
+    let inputs = []
+    for i in range(len(table)) {
+        let ys = sample[i]
+        let now = collisions(ys)
+        let cost = lookahead(ys,follow,names).cost
+        // Hinge units distinguish broad splits from near-singletons.
+        let excess = now[0]-width
+        let peak = now[1]-1
+        let response = int(prior.scores[i]/256)
+        inputs = inputs+[[1,excess,peak,max(0,excess-width),max(0,peak-4),max(0,response)]]
+        targets = targets+[cost[0]-width]
+    }
+    return probe_readout(inputs,targets)
+}

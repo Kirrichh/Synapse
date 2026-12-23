@@ -1,0 +1,36 @@
+// The records in this fixture are synthetic. The agent may only learn
+// after the normal decision-bound feedback transition.
+let private = test_parents()
+let acquired = investigate(test_lesson(2),private,"c"*64)
+let review = public_review()
+review.composition = acquired.composition
+review.basis_keys = acquired.keys
+let parents = teachers(private,"c"*64)
+let pending = remember_decision(private,test_event("c"),[1,1,1,0,1,0,0,0],0,"SUBMIT",review)
+check_memory(pending,"hybrid")
+assert hybrid_replay(pending,"d"*64,parents) == [], "pending self approval"
+let confirmed = receive_feedback(pending,test_label("c"))
+check_memory(confirmed,"hybrid")
+let learned = hybrid_replay(confirmed,"d"*64,parents)
+assert learned == [acquired.features], "positive feedback was not replayed"
+assert hybrid_replay(confirmed,"c"*64,parents) == [], "self training"
+let pairs = parameter_pairs(acquired.observations[0].shape,feature_space())
+assert parameter_predictor(pairs,signals(),[]) != parameter_predictor(pairs,signals(),learned), "unchanged predictor"
+let compacted = compact_key(confirmed,"a"*64)
+check_memory(compacted,"hybrid")
+assert hybrid_replay(compacted,"d"*64,parents) == [], "compacted teacher replayed"
+assert investigate(test_lesson(2),compacted,"d"*64).reason == "NO_PARAMETER_TEMPLATE", "compacted basis"
+let erased = forget_key(compacted,"a"*64)
+check_memory(erased,"hybrid")
+assert len(erased.samples) == 1 and len(erased.episodes) == 1, "dependent records survived"
+assert investigate(test_lesson(2),erased,"d"*64).reason == "NO_PARAMETER_TEMPLATE", "erased basis"
+let failed = remember_decision(test_parents(),test_event("c"),[1,1,1,0,1,0,0,0],0,"SUBMIT",review)
+let negative = test_label("c")
+negative.terminal = "FAILED"
+negative.oracle = false
+negative.c1 = "GOLD_ORACLE_UNRESOLVED"
+failed = receive_feedback(failed,negative)
+check_memory(failed,"hybrid")
+assert hybrid_replay(failed,"d"*64,parents) == [], "negative transfer"
+assert investigate(test_lesson(2),failed,"d"*64).reason == "FEATURE_QUARANTINED", "ignored negative"
+print("hybrid memory passed")

@@ -132,3 +132,26 @@ fn inherited_scope(pool,plans) {
     }
     return {"count":count,"rival":rival}
 }
+
+// Read evenly spaced indices from the compressed inventory. A large
+// partially observed space must still include rivals outside the family.
+// The original inventory remains authoritative for uniqueness.
+fn probe_panel(pool,limit) {
+    if pool.size <= limit { return pool }
+    let blocks = []
+    let seen = 0
+    let next = 0
+    for block in pool.blocks {
+        let end = seen+len(block[0])
+        let ids = []
+        while next < limit and int((2*next+1)*pool.size/(2*limit)) < end {
+            let index = int((2*next+1)*pool.size/(2*limit))-seen
+            ids = ids+[block[0][index]]
+            next = next+1
+        }
+        if len(ids) > 0 { blocks = blocks+[[ids,block[1],block[2]]] }
+        seen = end
+    }
+    assert seen == pool.size and next == limit, "panel coverage"
+    return {"size":limit,"blocks":blocks,"atoms":pool.atoms}
+}

@@ -1,0 +1,27 @@
+// The same prediction for every signal cannot beat the reference.
+let flat = probe_readout([[1]]*6,[0]*6)
+assert not flat.active and flat.scores == [0]*6, "unvalidated prediction"
+let probes = [[1],[2],[3]]
+let table = [[0,0,1,1],[0,1,0,1],[0,1,1,0]]
+let math = [[8,2,0],[8,2,1],[8,2,2]]
+let small = hybrid_plan(table,probes,math,flat,2)
+assert small.horizon == 2 and small.cost == [4,1] and small.trials == 3, "small exact search"
+assert hybrid_plan(table,probes,math,flat,1).horizon == 1, "over budget"
+let parents = test_parents()
+let rows = [[[],0,0]]
+for xs in [[0,0,-2,1,1],[0,1,-1,1]] { rows = rows+[[xs,0,answer(xs,0,2)]] }
+let rival = investigate({"strategy":"hybrid","rows":rows,"scan":false},parents,"c"*64)
+assert rival.reason == "NEED_EXPERIMENT", "accepted local singleton"
+let q = rival.observations[0]
+print(q.coverage)
+assert q.phase == "separate" and q.coverage.local == 1 and q.coverage.outside > 0, "missing global rivals"
+let opening = [0,0,-2,1,1]
+let partial = [[[],0,0],[[],1,1],[opening,0,answer(opening,0,-2)]]
+let request = investigate({"strategy":"hybrid","rows":partial,"scan":false},parents,"c"*64)
+let probe = request.observations[0]
+print([probe.coverage,probe.design])
+assert probe.coverage.survivors > 3072 and probe.design.scope == "global_sample", "wrong panel"
+assert probe.design.measured == 1024 and probe.first_value != probe.second_value, "panel estimate"
+// Math and separation can nominate at most six distinct first moves.
+assert probe.design.forecast.predictive and probe.design.forecast.trials > 6, "unused future forecast"
+print("hybrid planning passed")

@@ -31,7 +31,7 @@ fn list_lesson(text, statement, path, lf) {
     let discover = statement == prefix + " from generated feature examples."
     let scan = statement == prefix + " from verified feature operations."
     let strategy = ""
-    for choice in ["audited","ranked","composed","adaptive","expanding"] {
+    for choice in ["audited","ranked","composed","adaptive","expanding","hybrid"] {
         if statement == prefix + " from " + choice + " feature operations." { strategy = choice }
     }
     if strategy != "" { discover = true }

@@ -202,3 +202,124 @@ fn design_question(lesson,pool,first,second,teachers,coverage,room) {
     obs.coverage = coverage
     return feature_question(lesson.rows,obs)
 }
+
+// Re-rank affordable plans using conditional second actions. The network
+// proposes probes. Their value is measured on the same survivors as the
+// greedy baseline. Full and last-slot decisions retain the one-step score.
+fn hybrid_plan(table,probes,math,net,room) {
+    let greedy = math[0][2]
+    let result = {"index":greedy,"horizon":1,"trials":0,"continuations":0,"cost":[],"predictive":false,"loss":0,"baseline":0}
+    if room < 2 or math[0][1] == 1 { return result }
+    let order = []
+    for row in math {
+        let i = row[2]
+        order = order+[[0-net.scores[i],i]]
+    }
+    let first = []
+    let second = []
+    let n = len(table[0])
+    // All pairs for small inventories. Otherwise include the strongest
+    // mathematical alternatives even when the network is poorly calibrated.
+    if n <= 24 {
+        for row in math { first = first+[row[2]] second = second+[row[2]] }
+    } else {
+        for j in range(min(3,len(math))) {
+            first = first+[math[j][2]]
+            second = second+[math[j][2]]
+        }
+        let value = future_predictor(table,probes,net,math)
+        result.predictive = value.active
+        result.loss = value.loss
+        result.baseline = value.baseline
+        if value.active {
+            let priority = []
+            for row in math {
+                let i = row[2]
+                priority = priority+[[max(0,value.scores[i]),row[0],i]]
+            }
+            priority = sorted(priority)
+            for j in range(min(3,len(priority))) {
+                let i = priority[j][2]
+                if not has(first,i) { first = first+[i] }
+            }
+        }
+        if net.active {
+            let ranked = sorted(order)
+            for j in range(min(3,len(ranked))) {
+                let i = ranked[j][1]
+                if not has(second,i) { second = second+[i] }
+                if not has(first,i) { first = first+[i] }
+            }
+        }
+        if n <= 128 {
+            second = []
+            for row in math { second = second+[row[2]] }
+        }
+    }
+    let next_table = []
+    let next_probes = []
+    for j in second {
+        next_table = next_table+[table[j]]
+        next_probes = next_probes+[probes[j]]
+    }
+    let best = []
+    for i in first {
+        let future = lookahead(table[i],next_table,next_probes)
+        let rank = future.cost+collisions(table[i])+[i]
+        if len(best) == 0 or rank < best {
+            best = rank
+            result.index = i
+            result.cost = future.cost
+        }
+    }
+    result.horizon = 2
+    result.trials = len(first)
+    result.continuations = len(second)
+    return result
+}
+fn hybrid_question(lesson,pool,learned,replay,coverage,room) {
+    if room < 1 { return lag_failure("EXAMPLE_LIMIT") }
+    let probes = signals()
+    let space = feature_space()
+    let measured = pool
+    let scope = "global"
+    if not pool.full and pool.size > 3072 {
+        measured = probe_panel(pool,1024)
+        scope = "global_sample"
+    }
+    let math = []
+    let table = []
+    for i in range(len(probes)) {
+        let row = feature_row(space,probes[i])
+        let cost = []
+        if pool.full {
+            cost = opening_cost(row,pool.depth,pool.size)
+        } else {
+            let outputs = predictions(measured,row)
+            cost = collisions(outputs)
+            table = table+[outputs]
+        }
+        if cost[1] < measured.size { math = math+[cost+[i]] }
+    }
+    if len(math) == 0 { return lag_failure("UNSEPARATED_FEATURES") }
+    math = sorted(math)
+    let greedy = math[0][2]
+    let forecast = {"index":greedy,"horizon":1,"trials":0,"continuations":0,"cost":[],"predictive":false,"loss":0,"baseline":0}
+    let net = {"active":false,"loss":0,"baseline":0,"scores":[0]*len(probes)}
+    if not pool.full and room >= 2 and math[0][1] > 1 {
+        if measured.size > 24 { net = parameter_predictor(learned.pairs,probes,replay) }
+        forecast = hybrid_plan(table,probes,math,net,room)
+    }
+    let xs = probes[forecast.index]
+    let first = learned.family.proposal
+    let x = feature_trace(first,xs,0,false)
+    let second = disagreement(measured,feature_row(space,xs),x)
+    let y = feature_trace(second,xs,0,false)
+    assert x != y, "uninformative probe"
+    coverage.horizon = forecast.horizon
+    let design = {"scope":scope,"measured":measured.size,"greedy":probes[greedy],"evaluated":len(probes),"neural":net.active,"replayed":len(replay),"loss":net.loss,"baseline":net.baseline,"forecast":forecast}
+    for row in math {
+        if row[2] == forecast.index { design.sum_squares = row[0] design.worst = row[1] }
+    }
+    return feature_question(lesson.rows,{"kind":"feature_experiment","phase":"separate","a":xs,"b":0,"first":first,"second":second,"first_value":x,"second_value":y,"design":design,"coverage":coverage,"shape":learned.shape})
+}

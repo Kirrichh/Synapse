@@ -83,19 +83,49 @@ fn feature_row(space,xs) {
     }
     return values
 }
-// A join on full, exact vectors finds all one- and two-column fits.
+// Partition the exact search by signed term. First hold one retained
+// term fixed and replace its sibling. Keep descriptor order canonical.
+fn retry_pairs(space,columns,target,blocked) {
+    let basis = signed_basis(space,columns)
+    let tried = []
+    let fits = []
+    for term in blocked.parts {
+        let id = action_id(basis,term)
+        let need = vsub(target,basis.vectors[id])
+        for j in basis.order {
+            if basis.starts[j] != basis.starts[id] and not has(tried,j) {
+                let pair = decode_terms(basis,sorted([id,j]))
+                if not has(blocked.features,pair) {
+                    priority_trial(blocked,pair)
+                    if basis.vectors[j] == need { fits = fits+[pair] }
+                    if len(fits) == 2 { return fits }
+                }
+            }
+        }
+        tried = tried+[id]
+    }
+    return fits
+}
+// A join on full, exact vectors finds all remaining one- and two-column fits.
 // Two distinct matches suffice to refute uniqueness and ask a question.
 fn feature_fits(space,columns,target,blocked) {
     let entries = []
     let fits = []
+    if len(blocked.parts) > 0 {
+        fits = retry_pairs(space,columns,target,blocked)
+        if len(fits) == 2 { return fits }
+    }
     for i in range(len(space)) {
         for k in [-2,-1,1,2] {
             let v = scale(columns[i],k)
-            if v == target and not has(blocked,[[k,space[i]]]) {
+            if v == target and not has(blocked.features,[[k,space[i]]]) {
                 fits = fits + [[[k,space[i]]]]
                 if len(fits) == 2 { return fits }
             }
-            entries = entries + [[v,0,i,k],[vsub(target,v),1,i,k]]
+            // The first pass already tested every pair using this term.
+            if not has(blocked.parts,[k,space[i]]) {
+                entries = entries + [[v,0,i,k],[vsub(target,v),1,i,k]]
+            }
         }
     }
     let group = []
@@ -109,7 +139,7 @@ fn feature_fits(space,columns,target,blocked) {
             for other in group {
                 if other[2] < entry[2] {
                     let pair = [[other[3],space[other[2]]],[entry[3],space[entry[2]]]]
-                    if not has(blocked,pair) { fits = fits + [pair] }
+                    fits = fits + [pair]
                     if len(fits) == 2 { return fits }
                 }
             }
@@ -141,23 +171,6 @@ fn feature_separate(rows,first,second,scan) {
         }
     }
     return lag_failure("UNSEPARATED_FEATURES")
-}
-fn feature_supported(memo,target,rows,blocked) {
-    let matches = []
-    for s in memo.samples {
-        if has(s,"list_stage") {
-            let stage = s.list_stage
-            if stage.schema == "list.feature/v1" and s.task != target and live_lesson(s,memo) and not has(blocked,stage.terms) {
-                let fresh = true
-                if len(matches) > 0 { fresh = matches[0].terms != stage.terms }
-                if fresh and feature_consistent(stage.terms,rows,true) {
-                    matches = matches + [{"terms":stage.terms,"task":s.task,"source":s.source}]
-                    if len(matches) == 2 { return matches }
-                }
-            }
-        }
-    }
-    return matches
 }
 fn feature_consistent(terms,rows,scan) {
     for row in rows {

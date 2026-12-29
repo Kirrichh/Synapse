@@ -2047,18 +2047,33 @@ fn matches_case(f,name,statement,rows) {
     return true
 }
 fn refused_formulas(memo,lesson,statement) {
-    let blocked = {"features":[],"lag":[],"program":[]}
+    let blocked = {"features":[],"lag":[],"program":[],"parts":[],"first_trial":[],"priority_trials":0}
     for s in memo.samples {
         if s.label < 0 and has(s,"formula") {
             let f = s.formula
             if matches_case(f,lesson.name,statement,lesson.rows) {
-                if f.kind == "features" { blocked.features = blocked.features + [f.value] }
+                if f.kind == "features" {
+                    blocked.features = blocked.features + [f.value]
+                    for term in f.value {
+                        if not has(blocked.parts,term) { blocked.parts = blocked.parts+[term] }
+                    }
+                }
                 if f.kind == "lag" { blocked.lag = blocked.lag + [f.value] }
                 if f.kind == "program" { blocked.program = blocked.program + [f.value] }
             }
         }
     }
     return blocked
+}
+// Search diagnostics are per transition. These parts never enter the
+// verified library, training labels or authority to submit a patch.
+fn priority_trial(blocked,choice) {
+    if blocked.priority_trials == 0 { blocked.first_trial = choice }
+    blocked.priority_trials = blocked.priority_trials+1
+}
+fn shares_part(terms,parts) {
+    for term in terms { if has(parts,term) { return true } }
+    return false
 }
 fn list_lesson(text, statement, path, lf) {
     let bad = {"ok":false}
@@ -2251,16 +2266,34 @@ fn list_library(memo, target) {
     }
     return {"maps":maps,"updates":updates}
 }
+// Prefer familiar list operations without changing the domain of the
+// audit. A zero factor means no accumulator and is not a reusable update.
+fn list_priority(p,blocked) {
+    for old in blocked.program {
+        if p.gate == old.gate and p.transform == old.transform { return true }
+        if p.factor != 0 and p.factor == old.factor { return true }
+    }
+    return false
+}
+fn list_tiers(blocked) {
+    if len(blocked.program) == 0 { return [false] }
+    return [true,false]
+}
 fn list_compose(lib, lesson) {
     let choices = []
     let seen = []
-    for x in lib.maps {
-        for y in lib.updates {
-            if independent_lesson(x,y) {
-                let p = list_program(x.list_stage.gate,x.list_stage.transform,y.list_stage.factor,lesson.kind)
-                if not has(seen,p) {
-                    seen = seen + [p]
-                    if list_fits(p,lesson.rows) and not has(lesson.blocked.program,p) { choices = choices + [{"program":p,"sources":[x,y]}] }
+    for priority in list_tiers(lesson.blocked) {
+        for x in lib.maps {
+            for y in lib.updates {
+                if independent_lesson(x,y) {
+                    let p = list_program(x.list_stage.gate,x.list_stage.transform,y.list_stage.factor,lesson.kind)
+                    if list_priority(p,lesson.blocked) == priority and not has(seen,p) {
+                        seen = seen + [p]
+                        if not has(lesson.blocked.program,p) {
+                            if priority { priority_trial(lesson.blocked,p) }
+                            if list_fits(p,lesson.rows) { choices = choices + [{"program":p,"sources":[x,y]}] }
+                        }
+                    }
                 }
             }
         }
@@ -2281,17 +2314,22 @@ fn list_search(lesson, memo, target) {
     let signatures = []
     let tested = 0
     let first = 0
-    for g in list_gates() {
-        for op in list_maps() {
-            for k in factors {
-                let p = list_program(g,op,k,lesson.kind)
-                tested = tested + 1
-                if list_fits(p,lesson.rows) and not has(lesson.blocked.program,p) {
-                    if first == 0 { first = tested }
-                    let signature = list_signature(p,probes)
-                    if not has(signatures,signature) {
-                        signatures = signatures + [signature]
-                        fits = fits + [{"program":p,"signature":signature}]
+    for priority in list_tiers(lesson.blocked) {
+        for g in list_gates() {
+            for op in list_maps() {
+                for k in factors {
+                    let p = list_program(g,op,k,lesson.kind)
+                    if list_priority(p,lesson.blocked) == priority and not has(lesson.blocked.program,p) {
+                        tested = tested + 1
+                        if priority { priority_trial(lesson.blocked,p) }
+                        if list_fits(p,lesson.rows) {
+                            if first == 0 { first = tested }
+                            let signature = list_signature(p,probes)
+                            if not has(signatures,signature) {
+                                signatures = signatures + [signature]
+                                fits = fits + [{"program":p,"signature":signature}]
+                            }
+                        }
                     }
                 }
             }
@@ -2467,17 +2505,31 @@ fn lag_infer(rows, baseline) {
 fn lag_transfer(rows, memo, target, blocked) {
     let fits = []
     let seen = []
+    let preferred = []
+    let rest = []
     for s in memo.samples {
         if has(s,"list_stage") {
             if s.list_stage.schema == "list.delta/v1" and s.task != target and live_lesson(s,memo) and not has(seen,s.list_stage) {
                 seen = seen + [s.list_stage]
                 for op in ["raw","square"] {
-                    if not has(blocked,[s.list_stage.terms,op]) and lag_matches(s.list_stage.terms,op,rows) {
-                        fits = fits + [{"stage":s.list_stage,"op":op,"source":s.source,"task":s.task}]
+                    if not has(blocked.lag,[s.list_stage.terms,op]) {
+                        let choice = {"stage":s.list_stage,"op":op,"source":s.source,"task":s.task}
+                        let priority = false
+                        for old in blocked.lag {
+                            if old[1] == op or shares_part(s.list_stage.terms,old[0]) { priority = true }
+                        }
+                        if priority { preferred = preferred+[choice] } else { rest = rest+[choice] }
                     }
                 }
             }
         }
+    }
+    for choice in preferred {
+        priority_trial(blocked,[choice.stage.terms,choice.op])
+        if lag_matches(choice.stage.terms,choice.op,rows) { fits = fits+[choice] }
+    }
+    for choice in rest {
+        if lag_matches(choice.stage.terms,choice.op,rows) { fits = fits+[choice] }
     }
     if len(fits) == 0 { return lag_failure("NO_VERIFIED_LAG_MATCH") }
     // A unit impulse exposes the whole weight vector. A negative impulse
@@ -2606,19 +2658,49 @@ fn feature_row(space,xs) {
     }
     return values
 }
-// A join on full, exact vectors finds all one- and two-column fits.
+// Partition the exact search by signed term. First hold one retained
+// term fixed and replace its sibling. Keep descriptor order canonical.
+fn retry_pairs(space,columns,target,blocked) {
+    let basis = signed_basis(space,columns)
+    let tried = []
+    let fits = []
+    for term in blocked.parts {
+        let id = action_id(basis,term)
+        let need = vsub(target,basis.vectors[id])
+        for j in basis.order {
+            if basis.starts[j] != basis.starts[id] and not has(tried,j) {
+                let pair = decode_terms(basis,sorted([id,j]))
+                if not has(blocked.features,pair) {
+                    priority_trial(blocked,pair)
+                    if basis.vectors[j] == need { fits = fits+[pair] }
+                    if len(fits) == 2 { return fits }
+                }
+            }
+        }
+        tried = tried+[id]
+    }
+    return fits
+}
+// A join on full, exact vectors finds all remaining one- and two-column fits.
 // Two distinct matches suffice to refute uniqueness and ask a question.
 fn feature_fits(space,columns,target,blocked) {
     let entries = []
     let fits = []
+    if len(blocked.parts) > 0 {
+        fits = retry_pairs(space,columns,target,blocked)
+        if len(fits) == 2 { return fits }
+    }
     for i in range(len(space)) {
         for k in [-2,-1,1,2] {
             let v = scale(columns[i],k)
-            if v == target and not has(blocked,[[k,space[i]]]) {
+            if v == target and not has(blocked.features,[[k,space[i]]]) {
                 fits = fits + [[[k,space[i]]]]
                 if len(fits) == 2 { return fits }
             }
-            entries = entries + [[v,0,i,k],[vsub(target,v),1,i,k]]
+            // The first pass already tested every pair using this term.
+            if not has(blocked.parts,[k,space[i]]) {
+                entries = entries + [[v,0,i,k],[vsub(target,v),1,i,k]]
+            }
         }
     }
     let group = []
@@ -2632,7 +2714,7 @@ fn feature_fits(space,columns,target,blocked) {
             for other in group {
                 if other[2] < entry[2] {
                     let pair = [[other[3],space[other[2]]],[entry[3],space[entry[2]]]]
-                    if not has(blocked,pair) { fits = fits + [pair] }
+                    fits = fits + [pair]
                     if len(fits) == 2 { return fits }
                 }
             }
@@ -2664,23 +2746,6 @@ fn feature_separate(rows,first,second,scan) {
         }
     }
     return lag_failure("UNSEPARATED_FEATURES")
-}
-fn feature_supported(memo,target,rows,blocked) {
-    let matches = []
-    for s in memo.samples {
-        if has(s,"list_stage") {
-            let stage = s.list_stage
-            if stage.schema == "list.feature/v1" and s.task != target and live_lesson(s,memo) and not has(blocked,stage.terms) {
-                let fresh = true
-                if len(matches) > 0 { fresh = matches[0].terms != stage.terms }
-                if fresh and feature_consistent(stage.terms,rows,true) {
-                    matches = matches + [{"terms":stage.terms,"task":s.task,"source":s.source}]
-                    if len(matches) == 2 { return matches }
-                }
-            }
-        }
-    }
-    return matches
 }
 fn feature_consistent(terms,rows,scan) {
     for row in rows {
@@ -2825,16 +2890,34 @@ fn reusable_composition(s,memo,target) {
     }
     return true
 }
-fn verified_compositions(memo,target,rows,blocked) {
+// Stable priority across both single-source and composed transfers.
+fn verified_features(memo,target,rows,blocked) {
     let matches = []
-    for s in memo.samples {
-        if reusable_composition(s,memo,target) {
-            let c = s.composition
-            let fresh = true
-            if len(matches) > 0 { fresh = matches[0].terms != c.terms }
-            if fresh and not has(blocked,c.terms) and feature_consistent(c.terms,rows,true) {
-                matches = matches + [{"terms":c.terms,"source":s.source,"task":s.task,"keys":s.basis_keys,"parents":c.parents}]
-                if len(matches) == 2 { return matches }
+    let tiers = [false]
+    if len(blocked.parts) > 0 { tiers = [true,false] }
+    for priority in tiers {
+        for composed in [false,true] {
+            for s in memo.samples {
+                let terms = []
+                if composed {
+                    if reusable_composition(s,memo,target) { terms = s.composition.terms }
+                } else {
+                    if is_feature(s) and s.task != target and live_lesson(s,memo) { terms = s.list_stage.terms }
+                }
+                if len(terms) > 0 and not has(blocked.features,terms) and shares_part(terms,blocked.parts) == priority {
+                    let fresh = true
+                    if len(matches) > 0 { fresh = matches[0].terms != terms }
+                    if priority { priority_trial(blocked,terms) }
+                    if fresh and feature_consistent(terms,rows,true) {
+                        let choice = {"terms":terms,"source":s.source,"task":s.task}
+                        if composed {
+                            choice.keys = s.basis_keys
+                            choice.parents = s.composition.parents
+                        }
+                        matches = matches+[choice]
+                        if len(matches) == 2 { return matches }
+                    }
+                }
             }
         }
     }
@@ -2893,7 +2976,7 @@ fn signed_basis(space,columns) {
             vectors = vectors + [scale(columns[i],k)]
         }
     }
-    return {"atoms":atoms,"vectors":vectors,"starts":starts,"scores":[0]*len(atoms),"order":range(1,len(atoms))}
+    return {"preferred":[],"vetoes":[],"atoms":atoms,"vectors":vectors,"starts":starts,"scores":[0]*len(atoms),"order":range(1,len(atoms))}
 }
 fn action_id(basis,term) {
     for id in range(1,len(basis.atoms)) {
@@ -2906,6 +2989,46 @@ fn decode_terms(basis,ids) {
     for index in ids { if index > 0 { terms = terms + [basis.atoms[index]] } }
     return terms
 }
+// Signed IDs and score vectors keep their original meaning. Partition
+// only the order of visits, also after a neural reordering.
+fn prefer_parts(basis) {
+    if len(basis.preferred) == 0 { return basis }
+    let first = []
+    let rest = []
+    for id in basis.order {
+        if has(basis.preferred,id) { first = first+[id] } else { rest = rest+[id] }
+    }
+    basis.order = first+rest
+    return basis
+}
+fn case_basis(basis,blocked) {
+    if len(blocked.features) == 0 { return basis }
+    basis.retry = blocked
+    for term in blocked.parts { basis.preferred = basis.preferred+[action_id(basis,term)] }
+    for formula in blocked.features {
+        let ids = []
+        for term in formula { ids = ids+[action_id(basis,term)] }
+        basis.vetoes = basis.vetoes+[ids]
+    }
+    return prefer_parts(basis)
+}
+// A block is a set of first IDs and a common suffix. Remove only
+// the rejected formula, even when many programs share that suffix.
+fn allowed_prefixes(group,j,k,basis) {
+    let removed = []
+    for ids in basis.vetoes {
+        if len(ids) == 2 and k == 0 {
+            if ids[1] == j { removed = removed+[ids[0]] }
+        }
+        if len(ids) == 3 {
+            if ids[1] == j and ids[2] == k { removed = removed+[ids[0]] }
+        }
+    }
+    if len(removed) == 0 { return group }
+    let kept = []
+    for id in group { if not has(removed,id) { kept = kept+[id] } }
+    return kept
+}
 // Sort each complement immediately before the first forbidden column.
 // A matching prefix represents every earlier distinct feature at once.
 // For expansion keep the best signed term in the prefix. This maximizes
@@ -2916,7 +3039,7 @@ fn inventory(basis,labels,depth,expand) {
     let blocks = []
     for index in basis.order {
         let v = vectors[index]
-        if v == labels { blocks = blocks + [[[index],0,0]] }
+        if v == labels and not has(basis.vetoes,[index]) { blocks = blocks + [[[index],0,0]] }
         let need = vsub(labels,v)
         let edge = basis.starts[index]-1
         let chunk = [[v,index,0,index,0],[need,edge,1,index,0]]
@@ -2943,11 +3066,20 @@ fn inventory(basis,labels,depth,expand) {
         } else {
             if len(group) > 0 {
                 let k = entry[4]
-                size = size + len(group)
-                chunk = chunk + [[group,j,k]]
-                if len(chunk) == 64 { blocks = blocks + chunk chunk = [] }
-                if expand and k > 0 {
-                    let rank = [0-scores[lead]-scores[j]-scores[k],lead,j,k]
+                let kept = group
+                if len(basis.vetoes) > 0 { kept = allowed_prefixes(group,j,k,basis) }
+                if len(kept) > 0 {
+                    size = size + len(kept)
+                    chunk = chunk + [[kept,j,k]]
+                    if len(chunk) == 64 { blocks = blocks + chunk chunk = [] }
+                }
+                if expand and k > 0 and len(kept) > 0 {
+                    let top = lead
+                    if len(kept) != len(group) {
+                        top = kept[0]
+                        for id in kept { if scores[id] > scores[top] { top = id } }
+                    }
+                    let rank = [0-scores[top]-scores[j]-scores[k],top,j,k]
                     if len(best) == 0 or rank < best { best = rank }
                 }
             }
@@ -3055,7 +3187,7 @@ fn guide_operations(basis,programs,labels) {
     for entry in sorted(ranked) { order = order + [entry[1]] }
     basis.scores = scores
     basis.order = order
-    return basis
+    return prefer_parts(basis)
 }
 
 // Preserving both gains is the first search tier. Within each tier the
@@ -3088,7 +3220,21 @@ fn family_order(basis,labels,parents,flexible) {
             }
         }
     }
-    return sorted(plans)
+    if len(basis.preferred) == 0 { return sorted(plans) }
+    let first = []
+    let rest = []
+    for plan in sorted(plans) {
+        if has(basis.preferred,plan[4]) or has(basis.preferred,plan[5]) {
+            first = first+[plan]
+        } else { rest = rest+[plan] }
+    }
+    return first+rest
+}
+fn admissible_trial(basis,a,b,id) {
+    let ids = sorted([a,b,id])
+    if has(basis.vetoes,ids) { return false }
+    if shares_part(ids,basis.preferred) { priority_trial(basis.retry,decode_terms(basis,ids)) }
+    return true
 }
 fn local_family(basis,labels,parents,flexible) {
     let guide = {"first_trial":[],"first_change":[],"first_fit_at":0,"slot":-1,"tested":0}
@@ -3109,15 +3255,19 @@ fn local_family(basis,labels,parents,flexible) {
             let rem = vsub(vsub(labels,basis.vectors[a]),basis.vectors[b])
             for id in basis.order {
                 if basis.starts[id] != basis.starts[a] and basis.starts[id] != basis.starts[b] {
-                    guide.tested = guide.tested+1
-                    if guide.tested == 1 { guide.first_trial = decode_terms(basis,sorted([a,b,id])) }
-                    if basis.vectors[id] == rem {
-                        count = count+1
-                        if count == 1 {
-                            selected = key
-                            guide.first_fit_at = guide.tested
-                            guide.slot = entry[3]
-                            first = decode_terms(basis,sorted([a,b,id]))
+                    let allowed = true
+                    if len(basis.vetoes) > 0 { allowed = admissible_trial(basis,a,b,id) }
+                    if allowed {
+                        guide.tested = guide.tested+1
+                        if guide.tested == 1 { guide.first_trial = decode_terms(basis,sorted([a,b,id])) }
+                        if basis.vectors[id] == rem {
+                            count = count+1
+                            if count == 1 {
+                                selected = key
+                                guide.first_fit_at = guide.tested
+                                guide.slot = entry[3]
+                                first = decode_terms(basis,sorted([a,b,id]))
+                            }
                         }
                     }
                 }
@@ -3172,16 +3322,28 @@ fn parameter_pool(basis,labels,pairs) {
     let blocks = []
     let size = 0
     let best = []
+    if len(basis.preferred) > 0 {
+        let first = []
+        let rest = []
+        for pair in pairs {
+            if shares_part(pair,basis.retry.parts) { first = first+[pair] } else { rest = rest+[pair] }
+        }
+        pairs = first+rest
+    }
     for pair in pairs {
         let a = action_id(basis,pair[0])
         let b = action_id(basis,pair[1])
         let residual = vsub(vsub(labels,basis.vectors[a]),basis.vectors[b])
         let ids = []
         for id in basis.order {
-            if basis.starts[id] != basis.starts[a] and basis.starts[id] != basis.starts[b] and basis.vectors[id] == residual {
-                ids = ids + [id]
-                let rank = [0-basis.scores[a]-basis.scores[b]-basis.scores[id],a,b,id]
-                if len(best) == 0 or rank < best { best = rank }
+            if basis.starts[id] != basis.starts[a] and basis.starts[id] != basis.starts[b] {
+                let allowed = true
+                if len(basis.vetoes) > 0 { allowed = admissible_trial(basis,a,b,id) }
+                if allowed and basis.vectors[id] == residual {
+                    ids = ids + [id]
+                    let rank = [0-basis.scores[a]-basis.scores[b]-basis.scores[id],a,b,id]
+                    if len(best) == 0 or rank < best { best = rank }
+                }
             }
         }
         if len(ids) > 0 {
@@ -3801,7 +3963,7 @@ fn investigate(lesson,memo,target) {
         design = design + [feature_row(space,row[0])]
     }
     let columns = transpose(design)
-    let basis = signed_basis(space,columns)
+    let basis = case_basis(signed_basis(space,columns),lesson.blocked)
     let depth = 2
     let history = teachers(memo,target)
     if lesson.strategy == "hybrid" { return hybrid_search(lesson,history,basis,labels,space,memo,target,room) }
@@ -3936,7 +4098,7 @@ fn feature_search(lesson,memo,target) {
     let terms = []
     let source = {}
     if lesson.scan {
-        let matches = feature_supported(memo,target,rows,lesson.blocked.features) + verified_compositions(memo,target,rows,lesson.blocked.features)
+        let matches = verified_features(memo,target,rows,lesson.blocked)
         if len(matches) == 0 { return lag_failure("NO_VERIFIED_FEATURE") }
         if len(matches) > 1 { return feature_separate(lesson.rows,matches[0].terms,matches[1].terms,true) }
         source = matches[0]
@@ -3949,7 +4111,7 @@ fn feature_search(lesson,memo,target) {
             design = design + [feature_row(space,row[0])]
             labels = labels + [row[2]-row[1]]
         }
-        let fits = feature_fits(space,transpose(design),labels,lesson.blocked.features)
+        let fits = feature_fits(space,transpose(design),labels,lesson.blocked)
         if len(fits) == 0 { return lag_failure("NO_FEATURE_FIT") }
         if len(fits) > 1 { return feature_separate(lesson.rows,fits[0],fits[1],false) }
         terms = fits[0]
@@ -4013,7 +4175,7 @@ fn plan_list(input, material, empty, memo, lf) {
         result = feature_search(lesson,memo,input.event.task_sha256)
     }
     if lesson.recall {
-        result = lag_transfer(lesson.rows,memo,input.event.task_sha256,lesson.blocked.lag)
+        result = lag_transfer(lesson.rows,memo,input.event.task_sha256,lesson.blocked)
     }
     if not lesson.scan and not lesson.discover and not lesson.recall {
         result = list_search(lesson,memo,input.event.task_sha256)
@@ -4035,7 +4197,7 @@ fn plan_list(input, material, empty, memo, lf) {
     let blocked = lesson.blocked
     let refusals = len(blocked.features)+len(blocked.lag)+len(blocked.program)
     if refusals > 0 {
-        review.observations = review.observations + [{"kind":"case_refusal","applicable":refusals,"builder":list_builder()}]
+        review.observations = review.observations + [{"kind":"case_refusal","applicable":refusals,"builder":list_builder(),"first_trial":blocked.first_trial,"priority_trials":blocked.priority_trials}]
     }
     if not has(result,"program") and not has(result,"lag") and not has(result,"features") {
         empty.reason = result.reason

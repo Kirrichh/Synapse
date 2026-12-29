@@ -117,17 +117,31 @@ fn lag_infer(rows, baseline) {
 fn lag_transfer(rows, memo, target, blocked) {
     let fits = []
     let seen = []
+    let preferred = []
+    let rest = []
     for s in memo.samples {
         if has(s,"list_stage") {
             if s.list_stage.schema == "list.delta/v1" and s.task != target and live_lesson(s,memo) and not has(seen,s.list_stage) {
                 seen = seen + [s.list_stage]
                 for op in ["raw","square"] {
-                    if not has(blocked,[s.list_stage.terms,op]) and lag_matches(s.list_stage.terms,op,rows) {
-                        fits = fits + [{"stage":s.list_stage,"op":op,"source":s.source,"task":s.task}]
+                    if not has(blocked.lag,[s.list_stage.terms,op]) {
+                        let choice = {"stage":s.list_stage,"op":op,"source":s.source,"task":s.task}
+                        let priority = false
+                        for old in blocked.lag {
+                            if old[1] == op or shares_part(s.list_stage.terms,old[0]) { priority = true }
+                        }
+                        if priority { preferred = preferred+[choice] } else { rest = rest+[choice] }
                     }
                 }
             }
         }
+    }
+    for choice in preferred {
+        priority_trial(blocked,[choice.stage.terms,choice.op])
+        if lag_matches(choice.stage.terms,choice.op,rows) { fits = fits+[choice] }
+    }
+    for choice in rest {
+        if lag_matches(choice.stage.terms,choice.op,rows) { fits = fits+[choice] }
     }
     if len(fits) == 0 { return lag_failure("NO_VERIFIED_LAG_MATCH") }
     // A unit impulse exposes the whole weight vector. A negative impulse

@@ -13,6 +13,11 @@ let retry = case_input(extended,mode,failed,"b")
 let refused = transition(retry)
 assert refused.action == "ABSTAIN" and refused.candidate.diff_text == "", "repeated after extension"
 assert refused.review.observations[0].kind == "case_refusal" and refused.review.observations[0].applicable == 1, "missing reason"
+let trace = refused.review.observations[0]
+assert trace.priority_trials > 0 and len(trace.first_trial) == 2, "no recombination"
+let rejected = failed.samples[0].formula.value
+assert trace.first_trial != rejected, "retried rejected expression"
+assert has(rejected,trace.first_trial[0]) or has(rejected,trace.first_trial[1]), "unrelated first pair"
 let same = {"name":"output","rows":extended}
 let statement = retry.task.statement
 assert refused_formulas(failed,same,statement).features == [failed.samples[0].formula.value], "case identity"

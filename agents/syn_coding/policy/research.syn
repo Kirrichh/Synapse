@@ -11,7 +11,7 @@ fn investigate(lesson,memo,target) {
         design = design + [feature_row(space,row[0])]
     }
     let columns = transpose(design)
-    let basis = signed_basis(space,columns)
+    let basis = case_basis(signed_basis(space,columns),lesson.blocked)
     let depth = 2
     let history = teachers(memo,target)
     if lesson.strategy == "hybrid" { return hybrid_search(lesson,history,basis,labels,space,memo,target,room) }

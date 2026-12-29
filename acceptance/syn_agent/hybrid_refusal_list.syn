@@ -30,4 +30,12 @@ assert sample.formula.value == {"gate":"odd","transform":"square","factor":2,"ou
 assert sample.basis_keys == ["a"*64,"b"*64], "lost map or update"
 let retried = transition(case_input(combined+[[[3,2],1,[11]]],mode,failed,"d"))
 assert retried.action == "ABSTAIN" and retried.review.reason == "NO_LIST_COMPOSITION", "list repeat"
+// A second update can combine with the same map. It must still be checked.
+let review = public_review()
+review.list_stage = {"schema":"list.stage/v1","gate":"all","transform":"raw","factor":-1}
+let saved = remember_decision(failed,test_event("e"),[1,1,1,0,1,0,0,0],0,"SUBMIT",review)
+let expanded = receive_feedback(saved,test_label("e"))
+let next = transition(case_input(combined,mode,expanded,"f"))
+assert next.action == "ABSTAIN", "shared map bypassed examples"
+assert next.review.observations[0].first_trial == list_program("odd","square",-1,"list"), "map not reused"
 print("list refusal passed")

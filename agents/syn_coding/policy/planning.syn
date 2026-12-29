@@ -10,7 +10,7 @@ fn plan_list(input, material, empty, memo, lf) {
         result = feature_search(lesson,memo,input.event.task_sha256)
     }
     if lesson.recall {
-        result = lag_transfer(lesson.rows,memo,input.event.task_sha256,lesson.blocked.lag)
+        result = lag_transfer(lesson.rows,memo,input.event.task_sha256,lesson.blocked)
     }
     if not lesson.scan and not lesson.discover and not lesson.recall {
         result = list_search(lesson,memo,input.event.task_sha256)
@@ -32,7 +32,7 @@ fn plan_list(input, material, empty, memo, lf) {
     let blocked = lesson.blocked
     let refusals = len(blocked.features)+len(blocked.lag)+len(blocked.program)
     if refusals > 0 {
-        review.observations = review.observations + [{"kind":"case_refusal","applicable":refusals,"builder":list_builder()}]
+        review.observations = review.observations + [{"kind":"case_refusal","applicable":refusals,"builder":list_builder(),"first_trial":blocked.first_trial,"priority_trials":blocked.priority_trials}]
     }
     if not has(result,"program") and not has(result,"lag") and not has(result,"features") {
         empty.reason = result.reason

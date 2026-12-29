@@ -15,7 +15,7 @@ fn guide_operations(basis,programs,labels) {
     for entry in sorted(ranked) { order = order + [entry[1]] }
     basis.scores = scores
     basis.order = order
-    return basis
+    return prefer_parts(basis)
 }
 
 // Preserving both gains is the first search tier. Within each tier the
@@ -48,7 +48,21 @@ fn family_order(basis,labels,parents,flexible) {
             }
         }
     }
-    return sorted(plans)
+    if len(basis.preferred) == 0 { return sorted(plans) }
+    let first = []
+    let rest = []
+    for plan in sorted(plans) {
+        if has(basis.preferred,plan[4]) or has(basis.preferred,plan[5]) {
+            first = first+[plan]
+        } else { rest = rest+[plan] }
+    }
+    return first+rest
+}
+fn admissible_trial(basis,a,b,id) {
+    let ids = sorted([a,b,id])
+    if has(basis.vetoes,ids) { return false }
+    if shares_part(ids,basis.preferred) { priority_trial(basis.retry,decode_terms(basis,ids)) }
+    return true
 }
 fn local_family(basis,labels,parents,flexible) {
     let guide = {"first_trial":[],"first_change":[],"first_fit_at":0,"slot":-1,"tested":0}
@@ -69,15 +83,19 @@ fn local_family(basis,labels,parents,flexible) {
             let rem = vsub(vsub(labels,basis.vectors[a]),basis.vectors[b])
             for id in basis.order {
                 if basis.starts[id] != basis.starts[a] and basis.starts[id] != basis.starts[b] {
-                    guide.tested = guide.tested+1
-                    if guide.tested == 1 { guide.first_trial = decode_terms(basis,sorted([a,b,id])) }
-                    if basis.vectors[id] == rem {
-                        count = count+1
-                        if count == 1 {
-                            selected = key
-                            guide.first_fit_at = guide.tested
-                            guide.slot = entry[3]
-                            first = decode_terms(basis,sorted([a,b,id]))
+                    let allowed = true
+                    if len(basis.vetoes) > 0 { allowed = admissible_trial(basis,a,b,id) }
+                    if allowed {
+                        guide.tested = guide.tested+1
+                        if guide.tested == 1 { guide.first_trial = decode_terms(basis,sorted([a,b,id])) }
+                        if basis.vectors[id] == rem {
+                            count = count+1
+                            if count == 1 {
+                                selected = key
+                                guide.first_fit_at = guide.tested
+                                guide.slot = entry[3]
+                                first = decode_terms(basis,sorted([a,b,id]))
+                            }
                         }
                     }
                 }
@@ -132,16 +150,28 @@ fn parameter_pool(basis,labels,pairs) {
     let blocks = []
     let size = 0
     let best = []
+    if len(basis.preferred) > 0 {
+        let first = []
+        let rest = []
+        for pair in pairs {
+            if shares_part(pair,basis.retry.parts) { first = first+[pair] } else { rest = rest+[pair] }
+        }
+        pairs = first+rest
+    }
     for pair in pairs {
         let a = action_id(basis,pair[0])
         let b = action_id(basis,pair[1])
         let residual = vsub(vsub(labels,basis.vectors[a]),basis.vectors[b])
         let ids = []
         for id in basis.order {
-            if basis.starts[id] != basis.starts[a] and basis.starts[id] != basis.starts[b] and basis.vectors[id] == residual {
-                ids = ids + [id]
-                let rank = [0-basis.scores[a]-basis.scores[b]-basis.scores[id],a,b,id]
-                if len(best) == 0 or rank < best { best = rank }
+            if basis.starts[id] != basis.starts[a] and basis.starts[id] != basis.starts[b] {
+                let allowed = true
+                if len(basis.vetoes) > 0 { allowed = admissible_trial(basis,a,b,id) }
+                if allowed and basis.vectors[id] == residual {
+                    ids = ids + [id]
+                    let rank = [0-basis.scores[a]-basis.scores[b]-basis.scores[id],a,b,id]
+                    if len(best) == 0 or rank < best { best = rank }
+                }
             }
         }
         if len(ids) > 0 {

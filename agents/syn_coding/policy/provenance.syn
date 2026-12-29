@@ -98,16 +98,34 @@ fn reusable_composition(s,memo,target) {
     }
     return true
 }
-fn verified_compositions(memo,target,rows,blocked) {
+// Stable priority across both single-source and composed transfers.
+fn verified_features(memo,target,rows,blocked) {
     let matches = []
-    for s in memo.samples {
-        if reusable_composition(s,memo,target) {
-            let c = s.composition
-            let fresh = true
-            if len(matches) > 0 { fresh = matches[0].terms != c.terms }
-            if fresh and not has(blocked,c.terms) and feature_consistent(c.terms,rows,true) {
-                matches = matches + [{"terms":c.terms,"source":s.source,"task":s.task,"keys":s.basis_keys,"parents":c.parents}]
-                if len(matches) == 2 { return matches }
+    let tiers = [false]
+    if len(blocked.parts) > 0 { tiers = [true,false] }
+    for priority in tiers {
+        for composed in [false,true] {
+            for s in memo.samples {
+                let terms = []
+                if composed {
+                    if reusable_composition(s,memo,target) { terms = s.composition.terms }
+                } else {
+                    if is_feature(s) and s.task != target and live_lesson(s,memo) { terms = s.list_stage.terms }
+                }
+                if len(terms) > 0 and not has(blocked.features,terms) and shares_part(terms,blocked.parts) == priority {
+                    let fresh = true
+                    if len(matches) > 0 { fresh = matches[0].terms != terms }
+                    if priority { priority_trial(blocked,terms) }
+                    if fresh and feature_consistent(terms,rows,true) {
+                        let choice = {"terms":terms,"source":s.source,"task":s.task}
+                        if composed {
+                            choice.keys = s.basis_keys
+                            choice.parents = s.composition.parents
+                        }
+                        matches = matches+[choice]
+                        if len(matches) == 2 { return matches }
+                    }
+                }
             }
         }
     }

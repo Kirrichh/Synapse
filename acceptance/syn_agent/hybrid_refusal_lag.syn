@@ -13,4 +13,5 @@ let sample = rejected.samples[1]
 assert sample.formula.value == [[[0,1],[5,-1]],"square"] and sample.basis_keys == ["a"*64], "lag identity"
 let retry = transition(case_input(rows+[[[3],1,[10]]],mode,rejected,"c"))
 assert retry.action == "ABSTAIN" and retry.review.reason == "NO_VERIFIED_LAG_MATCH", "lag retry"
+assert retry.review.observations[0].first_trial == [[[0,1],[5,-1]],"raw"], "lost window on retry"
 print("lag refusal passed")

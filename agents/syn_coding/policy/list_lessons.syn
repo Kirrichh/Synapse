@@ -77,18 +77,33 @@ fn matches_case(f,name,statement,rows) {
     return true
 }
 fn refused_formulas(memo,lesson,statement) {
-    let blocked = {"features":[],"lag":[],"program":[]}
+    let blocked = {"features":[],"lag":[],"program":[],"parts":[],"first_trial":[],"priority_trials":0}
     for s in memo.samples {
         if s.label < 0 and has(s,"formula") {
             let f = s.formula
             if matches_case(f,lesson.name,statement,lesson.rows) {
-                if f.kind == "features" { blocked.features = blocked.features + [f.value] }
+                if f.kind == "features" {
+                    blocked.features = blocked.features + [f.value]
+                    for term in f.value {
+                        if not has(blocked.parts,term) { blocked.parts = blocked.parts+[term] }
+                    }
+                }
                 if f.kind == "lag" { blocked.lag = blocked.lag + [f.value] }
                 if f.kind == "program" { blocked.program = blocked.program + [f.value] }
             }
         }
     }
     return blocked
+}
+// Search diagnostics are per transition. These parts never enter the
+// verified library, training labels or authority to submit a patch.
+fn priority_trial(blocked,choice) {
+    if blocked.priority_trials == 0 { blocked.first_trial = choice }
+    blocked.priority_trials = blocked.priority_trials+1
+}
+fn shares_part(terms,parts) {
+    for term in terms { if has(parts,term) { return true } }
+    return false
 }
 fn list_lesson(text, statement, path, lf) {
     let bad = {"ok":false}

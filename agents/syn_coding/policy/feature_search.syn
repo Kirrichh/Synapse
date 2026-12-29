@@ -4,7 +4,7 @@ fn feature_search(lesson,memo,target) {
     let terms = []
     let source = {}
     if lesson.scan {
-        let matches = feature_supported(memo,target,rows,lesson.blocked.features) + verified_compositions(memo,target,rows,lesson.blocked.features)
+        let matches = verified_features(memo,target,rows,lesson.blocked)
         if len(matches) == 0 { return lag_failure("NO_VERIFIED_FEATURE") }
         if len(matches) > 1 { return feature_separate(lesson.rows,matches[0].terms,matches[1].terms,true) }
         source = matches[0]
@@ -17,7 +17,7 @@ fn feature_search(lesson,memo,target) {
             design = design + [feature_row(space,row[0])]
             labels = labels + [row[2]-row[1]]
         }
-        let fits = feature_fits(space,transpose(design),labels,lesson.blocked.features)
+        let fits = feature_fits(space,transpose(design),labels,lesson.blocked)
         if len(fits) == 0 { return lag_failure("NO_FEATURE_FIT") }
         if len(fits) > 1 { return feature_separate(lesson.rows,fits[0],fits[1],false) }
         terms = fits[0]

@@ -12,7 +12,7 @@ fn signed_basis(space,columns) {
             vectors = vectors + [scale(columns[i],k)]
         }
     }
-    return {"atoms":atoms,"vectors":vectors,"starts":starts,"scores":[0]*len(atoms),"order":range(1,len(atoms))}
+    return {"preferred":[],"vetoes":[],"atoms":atoms,"vectors":vectors,"starts":starts,"scores":[0]*len(atoms),"order":range(1,len(atoms))}
 }
 fn action_id(basis,term) {
     for id in range(1,len(basis.atoms)) {
@@ -25,6 +25,46 @@ fn decode_terms(basis,ids) {
     for index in ids { if index > 0 { terms = terms + [basis.atoms[index]] } }
     return terms
 }
+// Signed IDs and score vectors keep their original meaning. Partition
+// only the order of visits, also after a neural reordering.
+fn prefer_parts(basis) {
+    if len(basis.preferred) == 0 { return basis }
+    let first = []
+    let rest = []
+    for id in basis.order {
+        if has(basis.preferred,id) { first = first+[id] } else { rest = rest+[id] }
+    }
+    basis.order = first+rest
+    return basis
+}
+fn case_basis(basis,blocked) {
+    if len(blocked.features) == 0 { return basis }
+    basis.retry = blocked
+    for term in blocked.parts { basis.preferred = basis.preferred+[action_id(basis,term)] }
+    for formula in blocked.features {
+        let ids = []
+        for term in formula { ids = ids+[action_id(basis,term)] }
+        basis.vetoes = basis.vetoes+[ids]
+    }
+    return prefer_parts(basis)
+}
+// A block is a set of first IDs and a common suffix. Remove only
+// the rejected formula, even when many programs share that suffix.
+fn allowed_prefixes(group,j,k,basis) {
+    let removed = []
+    for ids in basis.vetoes {
+        if len(ids) == 2 and k == 0 {
+            if ids[1] == j { removed = removed+[ids[0]] }
+        }
+        if len(ids) == 3 {
+            if ids[1] == j and ids[2] == k { removed = removed+[ids[0]] }
+        }
+    }
+    if len(removed) == 0 { return group }
+    let kept = []
+    for id in group { if not has(removed,id) { kept = kept+[id] } }
+    return kept
+}
 // Sort each complement immediately before the first forbidden column.
 // A matching prefix represents every earlier distinct feature at once.
 // For expansion keep the best signed term in the prefix. This maximizes
@@ -35,7 +75,7 @@ fn inventory(basis,labels,depth,expand) {
     let blocks = []
     for index in basis.order {
         let v = vectors[index]
-        if v == labels { blocks = blocks + [[[index],0,0]] }
+        if v == labels and not has(basis.vetoes,[index]) { blocks = blocks + [[[index],0,0]] }
         let need = vsub(labels,v)
         let edge = basis.starts[index]-1
         let chunk = [[v,index,0,index,0],[need,edge,1,index,0]]
@@ -62,11 +102,20 @@ fn inventory(basis,labels,depth,expand) {
         } else {
             if len(group) > 0 {
                 let k = entry[4]
-                size = size + len(group)
-                chunk = chunk + [[group,j,k]]
-                if len(chunk) == 64 { blocks = blocks + chunk chunk = [] }
-                if expand and k > 0 {
-                    let rank = [0-scores[lead]-scores[j]-scores[k],lead,j,k]
+                let kept = group
+                if len(basis.vetoes) > 0 { kept = allowed_prefixes(group,j,k,basis) }
+                if len(kept) > 0 {
+                    size = size + len(kept)
+                    chunk = chunk + [[kept,j,k]]
+                    if len(chunk) == 64 { blocks = blocks + chunk chunk = [] }
+                }
+                if expand and k > 0 and len(kept) > 0 {
+                    let top = lead
+                    if len(kept) != len(group) {
+                        top = kept[0]
+                        for id in kept { if scores[id] > scores[top] { top = id } }
+                    }
+                    let rank = [0-scores[top]-scores[j]-scores[k],top,j,k]
                     if len(best) == 0 or rank < best { best = rank }
                 }
             }

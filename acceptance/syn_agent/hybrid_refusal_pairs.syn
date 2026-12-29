@@ -1,0 +1,25 @@
+// On -2 the singleton abs(x) and the pairs x + 2*abs(x) and x + x*x
+// all give 2. Both pairs retain the signed x term. Their tie is immaterial.
+let x = [0,-1,"raw",1]
+let y = [0,-1,"abs",1]
+let z = [0,0,"raw",1]
+let space = [x,y,z]
+let previous = [[1,x],[1,y]]
+let blocked = {"features":[previous],"parts":previous,"first_trial":[],"priority_trials":0}
+let fresh = {"features":[],"parts":[]}
+let columns = transpose([feature_row(space,[-2])])
+let cold = feature_fits(space,columns,[2],fresh)
+let retried = feature_fits(space,columns,[2],blocked)
+assert len(cold) == 2 and len(retried) == 2 and cold[0] != retried[0], "no change of order"
+assert has(retried,[[1,x],[2,y]]) and has(retried,[[1,x],[1,z]]), "lost a preferred pair"
+for terms in retried {
+    assert terms != previous and feature_trace(terms,[-2],0,false) == 2, "unverified proposal"
+}
+// Three independent rows uniquely identify every coefficient. Check
+// both the preferred pair and an unrelated replacement after the split.
+let design = transpose([feature_row(space,[-2]),feature_row(space,[1]),feature_row(space,[2])])
+assert feature_fits(space,design,[2,2,6],blocked) == [[[1,x],[1,z]]], "lost preferred pair"
+assert feature_fits(space,design,[0,2,4],blocked) == [], "vetoed pair returned"
+assert feature_fits(space,design,[0,3,8],blocked) == [[[2,x],[1,z]]], "lost fallback"
+assert feature_fits(space,design,[-2,1,2],blocked) == [[[1,x]]], "lost singleton"
+print("pair partition passed")

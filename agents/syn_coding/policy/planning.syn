@@ -4,12 +4,13 @@ fn plan_list(input, material, empty, memo, lf) {
         empty.reason = "INVALID_LIST_LESSON"
         return empty
     }
+    lesson.blocked = refused_formulas(memo,lesson,input.task.statement)
     let result = {}
     if lesson.discover or lesson.scan {
         result = feature_search(lesson,memo,input.event.task_sha256)
     }
     if lesson.recall {
-        result = lag_transfer(lesson.rows,memo,input.event.task_sha256)
+        result = lag_transfer(lesson.rows,memo,input.event.task_sha256,lesson.blocked.lag)
     }
     if not lesson.scan and not lesson.discover and not lesson.recall {
         result = list_search(lesson,memo,input.event.task_sha256)
@@ -28,12 +29,25 @@ fn plan_list(input, material, empty, memo, lf) {
     }
     let review = public_review()
     review.observations = result.observations
+    let blocked = lesson.blocked
+    let refusals = len(blocked.features)+len(blocked.lag)+len(blocked.program)
+    if refusals > 0 {
+        review.observations = review.observations + [{"kind":"case_refusal","applicable":refusals,"builder":list_builder()}]
+    }
     if not has(result,"program") and not has(result,"lag") and not has(result,"features") {
         empty.reason = result.reason
         review.action = "ABSTAIN"
         empty.review = review
         return empty
     }
+    let formula = decision_formula(lesson,input.task.statement,result)
+    if has(lesson.blocked[formula.kind],formula.value) {
+        review.action = "ABSTAIN"
+        empty.review = review
+        empty.reason = "FORMULA_REJECTED"
+        return empty
+    }
+    review.formula = formula
     if has(result,"composition") { review.composition = result.composition }
     if has(result,"list_stage") { review.list_stage = result.list_stage }
     if has(result,"keys") { review.basis_keys = result.keys }

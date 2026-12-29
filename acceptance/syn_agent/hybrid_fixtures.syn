@@ -53,8 +53,37 @@ fn test_request(statement,source,lf,cr) {
 fn test_rows(rows,strategy,lf,cr) {
     let source = "# syn-list output"+lf
     for row in rows {
-        source = source+"# case: "+replace(str(row[0])," ","")+" | "+str(row[1])+" | "+str(row[2])+lf
+        source = source+"# case: "+replace(str(row[0])," ","")+" | "+str(row[1])+" | "+replace(str(row[2])," ","")+lf
     }
     source = source+"# end-list"+lf+"def output(a, b):"+lf+"    raise NotImplementedError"+lf+lf
     return test_request("Implement output in src/calc.py from "+strategy+" feature operations.",source,lf,cr)
+}
+// Run the normal two LOCAL transitions. Only the external verdict is simulated.
+fn case_input(rows,mode,memo,id) {
+    let input = test_rows(rows,"verified",agent_input.lf,agent_input.cr)
+    input.task.statement = "Implement output in src/calc.py from "+mode+"."
+    input.memory = memo
+    input.event.task_sha256 = id*64
+    input.event.invocation_id = id
+    return input
+}
+fn case_feedback(input,id,accepted) {
+    let begin = transition(input)
+    assert begin.action == "RETAIN_LOCAL", "missing initial candidate"
+    input.memory = begin.memory
+    input.feedback = []
+    input.event.kind = "LOCAL_READY"
+    input.event.candidate = begin.candidate
+    input.event.proposal_sha256 = id*64
+    let decision = transition(input)
+    assert decision.action == "SUBMIT_LOCAL" and decision.decision_id == id+":0", "case retention"
+    let label = test_label(id)
+    if not accepted {
+        label.terminal = "FAILED"
+        label.oracle = false
+        label.c1 = "GOLD_ORACLE_UNRESOLVED"
+    }
+    let learned = receive_feedback(decision.memory,label)
+    check_memory(learned,"hybrid")
+    return learned
 }

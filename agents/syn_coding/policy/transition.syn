@@ -43,7 +43,18 @@ fn transition(input) {
             valid_hash(event.proposal_sha256)
             vector = features(planned.proposal,input.task.statement)
             let applicable = []
-            for sample in memo.samples { if sample.task == event.task_sha256 and sample.proposal == event.proposal_sha256 { applicable = applicable + [sample] } }
+            for sample in memo.samples {
+                if sample.task == event.task_sha256 and sample.proposal == event.proposal_sha256 {
+                    let applies = true
+                    if sample.label < 0 and has(sample,"formula") and has(review,"formula") {
+                        let f = review.formula
+                        if sample.formula != null {
+                            applies = matches_case(sample.formula,f.name,f.statement,f.rows)
+                        }
+                    }
+                    if applies { applicable = applicable + [sample] }
+                }
+            }
             estimate = score(train(applicable),vector)
             action = "SUBMIT_LOCAL"
             let recorded_action = "SUBMIT"

@@ -1,0 +1,30 @@
+// A confirmed formula is reused on B. Rejection on B must not block C.
+let rows = []
+for r in test_lesson(2).rows {
+    let y = r[1]
+    let prefix = []
+    for x in r[0] {
+        if x > 0 { y = y+2*x }
+        prefix = prefix+[y]
+    }
+    rows = rows+[[r[0],r[1],prefix]]
+}
+let mode = "verified feature operations"
+let parent = test_teach(test_memory(),"a",[[1,[0,-1,"raw",1]],[1,[0,-1,"abs",1]]])
+let failed = case_feedback(case_input(rows,mode,parent,"b"),"b",false)
+let rejection = failed.samples[1]
+assert rejection.basis_keys == ["a"*64] and not has(rejection,"list_stage"), "transfer became a teacher"
+assert rejection.formula.value == parent.samples[0].list_stage.terms, "missing transferred expression"
+let extended = rows+[[[3,-1,2],1,[7,7,11]]]
+let retry = transition(case_input(extended,mode,failed,"c"))
+assert retry.action == "ABSTAIN" and retry.candidate.diff_text == "", "failed transfer repeated"
+assert retry.review.observations[0].kind == "case_refusal", "missing refusal diagnostic"
+let other = case_input(extended,mode,failed,"d")
+other.task.statement = replace(other.task.statement,"output","progress")
+other.sources[0].text = replace(other.sources[0].text,"output","progress")
+let fresh = transition(other)
+assert fresh.action == "RETAIN_LOCAL" and fresh.review.basis_keys == ["a"*64], "unrelated task lost teacher"
+assert fresh.review.formula.value == rejection.formula.value, "wrong operation transferred"
+let erased = forget_key(failed,"b"*64)
+assert transition(case_input(extended,mode,erased,"e")).action == "RETAIN_LOCAL", "forgotten veto"
+print("transfer refusal passed")

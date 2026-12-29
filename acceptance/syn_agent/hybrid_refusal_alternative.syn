@@ -1,0 +1,27 @@
+// On these inputs both operations agree. A new teacher arrives after
+// independent rejection. The rejected operation must not enter the question.
+let rows = []
+for xs in [[-1],[0],[1],feature_check()] {
+    let y = 1
+    let values = []
+    for x in xs {
+        if x != 0 { y = y+1 }
+        values = values+[y]
+    }
+    rows = rows+[[xs,1,values]]
+}
+let mode = "verified feature operations"
+let parent = test_teach(test_memory(),"a",[[1,[0,-1,"abs",1]]])
+let rejected = case_feedback(case_input(rows,mode,parent,"b"),"b",false)
+let square = [[1,[0,0,"raw",1]]]
+let learned = test_teach(rejected,"c",square)
+let updated = rows+[[[-1,1],1,[2,3]]]
+let result = transition(case_input(updated,mode,learned,"d"))
+assert result.action == "RETAIN_LOCAL" and result.review.formula.value == square, "lost remaining operation"
+assert result.review.basis_keys == ["c"*64], "wrong provenance"
+let compacted = compact_key(learned,"b"*64)
+check_memory(compacted,"hybrid")
+assert compacted.samples[1].formula == null and compacted.samples[1].label == -1, "compaction retained case"
+let cold = transition(case_input(updated,mode,compacted,"e"))
+assert cold.action == "ABSTAIN" and cold.review.reason == "NEED_EXPERIMENT", "missing contrast"
+print("alternative after rejection passed")

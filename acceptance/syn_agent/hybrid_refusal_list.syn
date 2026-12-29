@@ -1,0 +1,33 @@
+// The list plan combines independent map and accumulator evidence.
+let points = [[[],3],[[-2,0,3,-1],1],[[2,4,0],-2],[[-3,1,2],2],[[1,1,-1],0],[[0],1]]
+let maps = []
+let updates = []
+let combined = []
+for r in points {
+    let squares = []
+    let y = r[1]
+    let z = y
+    let out = []
+    for x in r[0] {
+        y = 2*y+x
+        if x % 2 != 0 {
+            squares = squares+[x*x]
+            z = 2*z+x*x
+            out = out+[z]
+        }
+    }
+    maps = maps+[[r[0],r[1],squares]]
+    updates = updates+[[r[0],r[1],y]]
+    combined = combined+[[r[0],r[1],out]]
+}
+let signed = "signed list examples"
+let a = case_feedback(case_input(maps,signed,test_memory(),"a"),"a",true)
+let b = case_feedback(case_input(updates,signed,a,"b"),"b",true)
+let mode = "verified list stages"
+let failed = case_feedback(case_input(combined,mode,b,"c"),"c",false)
+let sample = failed.samples[2]
+assert sample.formula.value == {"gate":"odd","transform":"square","factor":2,"out":"list"}, "lost list program"
+assert sample.basis_keys == ["a"*64,"b"*64], "lost map or update"
+let retried = transition(case_input(combined+[[[3,2],1,[11]]],mode,failed,"d"))
+assert retried.action == "ABSTAIN" and retried.review.reason == "NO_LIST_COMPOSITION", "list repeat"
+print("list refusal passed")

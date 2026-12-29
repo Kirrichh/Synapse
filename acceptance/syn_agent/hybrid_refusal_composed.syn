@@ -1,0 +1,23 @@
+// A failed prefix transfer cannot quarantine the learned three-term operation.
+let lesson = test_lesson(2)
+let confirmed = case_feedback(case_input(lesson.rows,"hybrid feature operations",test_parents(),"c"),"c",true)
+let rows = []
+for r in lesson.rows {
+    let prefix = []
+    let xs = []
+    for x in r[0] {
+        xs = xs+[x]
+        prefix = prefix+[answer(xs,r[1],2)]
+    }
+    rows = rows+[[r[0],r[1],prefix]]
+}
+let mode = "verified feature operations"
+let rejected = case_feedback(case_input(rows,mode,confirmed,"d"),"d",false)
+let negative = rejected.samples[3]
+assert len(negative.basis_keys) == 3 and not has(negative,"composition"), "lost transfer ownership"
+assert negative.formula.value == confirmed.samples[2].composition.terms, "lost composition"
+let extended = rows+[[[2,1],1,[5,6]]]
+let retry = transition(case_input(extended,mode,rejected,"e"))
+assert retry.action == "ABSTAIN" and retry.review.reason == "NO_VERIFIED_FEATURE", "repeated composition"
+assert len(hybrid_replay(rejected,"f"*64,teachers(rejected,"f"*64))) == 1, "transfer veto poisoned teacher"
+print("composed refusal passed")

@@ -85,13 +85,13 @@ fn feature_row(space,xs) {
 }
 // A join on full, exact vectors finds all one- and two-column fits.
 // Two distinct matches suffice to refute uniqueness and ask a question.
-fn feature_fits(space,columns,target) {
+fn feature_fits(space,columns,target,blocked) {
     let entries = []
     let fits = []
     for i in range(len(space)) {
         for k in [-2,-1,1,2] {
             let v = scale(columns[i],k)
-            if v == target {
+            if v == target and not has(blocked,[[k,space[i]]]) {
                 fits = fits + [[[k,space[i]]]]
                 if len(fits) == 2 { return fits }
             }
@@ -108,7 +108,8 @@ fn feature_fits(space,columns,target) {
         if entry[1] == 0 { group = group + [entry] } else {
             for other in group {
                 if other[2] < entry[2] {
-                    fits = fits + [[[other[3],space[other[2]]],[entry[3],space[entry[2]]]]]
+                    let pair = [[other[3],space[other[2]]],[entry[3],space[entry[2]]]]
+                    if not has(blocked,pair) { fits = fits + [pair] }
                     if len(fits) == 2 { return fits }
                 }
             }
@@ -141,16 +142,12 @@ fn feature_separate(rows,first,second,scan) {
     }
     return lag_failure("UNSEPARATED_FEATURES")
 }
-fn feature_supported(memo,target,rows) {
-    let blocked = []
-    for s in memo.samples {
-        if has(s,"list_stage") and s.label < 0 { blocked = blocked + [s.list_stage] }
-    }
+fn feature_supported(memo,target,rows,blocked) {
     let matches = []
     for s in memo.samples {
         if has(s,"list_stage") {
             let stage = s.list_stage
-            if stage.schema == "list.feature/v1" and s.task != target and live_lesson(s,memo) and not has(blocked,stage) {
+            if stage.schema == "list.feature/v1" and s.task != target and live_lesson(s,memo) and not has(blocked,stage.terms) {
                 let fresh = true
                 if len(matches) > 0 { fresh = matches[0].terms != stage.terms }
                 if fresh and feature_consistent(stage.terms,rows,true) {

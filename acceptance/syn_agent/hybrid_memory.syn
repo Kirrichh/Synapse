@@ -32,5 +32,6 @@ negative.c1 = "GOLD_ORACLE_UNRESOLVED"
 failed = receive_feedback(failed,negative)
 check_memory(failed,"hybrid")
 assert hybrid_replay(failed,"d"*64,parents) == [], "negative transfer"
-assert investigate(test_lesson(2),failed,"d"*64).reason == "FEATURE_QUARANTINED", "ignored negative"
+// Legacy evidence has no statement or examples to bind a cross-task veto.
+assert investigate(test_lesson(2),failed,"d"*64).reason == "LOCAL_HYBRID_SYNTHESIS", "legacy refusal leaked"
 print("hybrid memory passed")

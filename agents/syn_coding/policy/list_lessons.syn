@@ -13,6 +13,83 @@ fn sequence_data(token, limit, bound) {
     }
     return {"ok":true,"value":values}
 }
+// Version the renderer independently of the memory layout. Change this
+// identity when the emitted list, lag or feature code changes.
+fn list_builder() { return "list.patch/v1" }
+fn decision_formula(lesson,statement,result) {
+    let kind = "program"
+    let value = {}
+    if has(result,"features") {
+        kind = "features"
+        value = result.features
+    } else {
+        if has(result,"lag") {
+            kind = "lag"
+            value = [result.lag,result.op]
+        } else { value = result.program }
+    }
+    return {"builder":list_builder(),"name":lesson.name,"statement":statement,"rows":lesson.rows,"kind":kind,"value":value}
+}
+fn check_formula(row) {
+    let f = row.formula
+    assert row.procedure == "public" and not has(row,"rule") and not has(row,"recipe") and not has(row,"pattern"), "list formula ownership"
+    assert type(f) == "dict" and len(f) == 6 and type(f.builder) == "str" and len(f.builder) > 0 and len(f.builder) <= 64, "formula version"
+    assert type(f.name) == "str" and len(f.name) >= 3 and len(f.name) <= 64 and type(f.statement) == "str" and starts_with(f.statement,"Implement " + f.name + " in "), "formula case"
+    assert type(f.rows) == "list" and len(f.rows) >= 3 and len(f.rows) <= 20, "formula examples"
+    let seen = []
+    for r in f.rows {
+        assert type(r) == "list" and len(r) == 3 and type(r[0]) == "list" and len(r[0]) <= 17 and type(r[1]) == "int", "example inputs"
+        assert not has(seen,[r[0],r[1]]), "duplicate example"
+        seen = seen + [[r[0],r[1]]]
+        let outputs = r[2]
+        if type(outputs) == "int" { outputs = [outputs] }
+        assert type(outputs) == "list" and len(outputs) <= 17, "example outputs"
+        for n in r[0]+outputs { assert type(n) == "int" and abs(n) <= 336, "example value" }
+    }
+    let v = f.value
+    if f.kind == "features" {
+        if len(v) == 3 {
+            for pair in two_terms(v) { validate_feature_stage({"schema":"list.feature/v1","terms":pair}) }
+        } else { validate_feature_stage({"schema":"list.feature/v1","terms":v}) }
+    } else {
+        if f.kind == "lag" {
+            assert type(v) == "list" and len(v) == 2 and has(["raw","square"],v[1]), "lag operation"
+            validate_changes({"schema":"list.delta/v1","terms":v[0]})
+        } else {
+            assert f.kind == "program" and type(v) == "dict" and len(v) == 4 and has(list_gates(),v.gate) and has(list_maps(),v.transform), "list formula"
+            assert type(v.factor) == "int" and has([0,1,-1,2],v.factor) and has(["int","list"],v.out), "list result"
+        }
+    }
+    if has(row,"composition") { assert f.kind == "features" and row.composition.terms == v, "composition mismatch" }
+    if has(row,"list_stage") {
+        let s = row.list_stage
+        if s.schema == "list.feature/v1" { assert f.kind == "features" and s.terms == v, "feature mismatch" }
+        if s.schema == "list.delta/v1" { assert f.kind == "lag" and v == [s.terms,"raw"], "lag mismatch" }
+        if s.schema == "list.stage/v1" { assert f.kind == "program" and v == list_program(s.gate,s.transform,s.factor,v.out), "program mismatch" }
+    }
+}
+// The statement includes the output mode. Compare complete examples as
+// a set so reordering or adding a row cannot revive a failed candidate.
+fn matches_case(f,name,statement,rows) {
+    if f == null { return false }
+    if f.builder != list_builder() or f.name != name or f.statement != statement { return false }
+    for r in f.rows { if not has(rows,r) { return false } }
+    return true
+}
+fn refused_formulas(memo,lesson,statement) {
+    let blocked = {"features":[],"lag":[],"program":[]}
+    for s in memo.samples {
+        if s.label < 0 and has(s,"formula") {
+            let f = s.formula
+            if matches_case(f,lesson.name,statement,lesson.rows) {
+                if f.kind == "features" { blocked.features = blocked.features + [f.value] }
+                if f.kind == "lag" { blocked.lag = blocked.lag + [f.value] }
+                if f.kind == "program" { blocked.program = blocked.program + [f.value] }
+            }
+        }
+    }
+    return blocked
+}
 fn list_lesson(text, statement, path, lf) {
     let bad = {"ok":false}
     let lines = split(text,lf)

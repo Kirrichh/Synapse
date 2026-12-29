@@ -101,10 +101,10 @@ fn compact_key(memo, key) {
         } else { episodes = episodes + [episode] }
     }
     if not removed { return memo }
-    // Samples already contain only bounded features, labels and evidence hashes.
-    // Compaction keeps those lessons and weights; it deletes no training basis.
+    // Keep training labels but erase the detailed case with its episode.
     for sample in memo.samples {
         if depends_on(sample,key) {
+            if has(sample,"formula") { sample.formula = null }
             if sample.label == 1 { success = true } else { failure = true }
         }
     }

@@ -41,7 +41,7 @@ fn is_feature(s) {
 // the two retained records before either can influence research. Compaction
 // may remove an episode but leaves a trace that bars reuse of its basis.
 fn check_program_evidence(memo,sample) {
-    if not is_feature(sample) and not has(sample,"composition") { return true }
+    if not is_feature(sample) and not has(sample,"composition") and not has(sample,"formula") { return true }
     let found = false
     for ep in memo.episodes {
         if ep.source == sample.source {
@@ -50,9 +50,15 @@ fn check_program_evidence(memo,sample) {
             let expected = "VERIFIED_SUCCESS"
             if sample.label < 0 { expected = "VERIFIED_FAILURE" }
             assert ep.outcome == expected, "contradictory program outcome"
+            if has(sample,"formula") or has(ep,"formula") {
+                assert ep.formula == sample.formula, "changed case or formula"
+                assert has(ep,"basis_keys") == has(sample,"basis_keys"), "changed formula ownership"
+                if has(ep,"basis_keys") { assert ep.basis_keys == sample.basis_keys, "changed transfer basis" }
+            }
             if is_feature(sample) {
                 assert is_feature(ep) and ep.list_stage == sample.list_stage, "changed feature evidence"
-            } else {
+            }
+            if has(sample,"composition") {
                 assert ep.composition == sample.composition and ep.basis_keys == sample.basis_keys, "changed composition evidence"
             }
             found = true
@@ -84,32 +90,22 @@ fn composition_origin(row,memo) {
     assert template(a,b) and c.schema == family_version(c.terms,a,b), "invalid composition family"
     return parents
 }
-fn quarantined(memo,terms) {
-    for s in memo.samples {
-        if s.label < 0 {
-            if is_feature(s) { if s.list_stage.terms == terms { return true } }
-            if has(s,"composition") { if s.composition.terms == terms { return true } }
-        }
-    }
-    return false
-}
 fn reusable_composition(s,memo,target) {
     if not has(s,"composition") { return false }
     if s.task == target or has(s.basis_keys,target) or not live_lesson(s,memo) { return false }
-    if quarantined(memo,s.composition.terms) { return false }
     for parent in composition_origin(s,memo) {
-        if not live_lesson(parent,memo) or quarantined(memo,parent.list_stage.terms) { return false }
+        if not live_lesson(parent,memo) { return false }
     }
     return true
 }
-fn verified_compositions(memo,target,rows) {
+fn verified_compositions(memo,target,rows,blocked) {
     let matches = []
     for s in memo.samples {
         if reusable_composition(s,memo,target) {
             let c = s.composition
             let fresh = true
             if len(matches) > 0 { fresh = matches[0].terms != c.terms }
-            if fresh and feature_consistent(c.terms,rows,true) {
+            if fresh and not has(blocked,c.terms) and feature_consistent(c.terms,rows,true) {
                 matches = matches + [{"terms":c.terms,"source":s.source,"task":s.task,"keys":s.basis_keys,"parents":c.parents}]
                 if len(matches) == 2 { return matches }
             }
@@ -121,7 +117,7 @@ fn teachers(memo,target) {
     let rows = []
     for s in memo.samples {
         if is_feature(s) and s.task != target and live_lesson(s,memo) {
-            if not quarantined(memo,s.list_stage.terms) { rows = rows + [s] }
+            rows = rows + [s]
         }
     }
     return rows

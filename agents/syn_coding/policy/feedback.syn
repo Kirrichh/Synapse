@@ -50,6 +50,10 @@ fn receive_feedback(memo, feedback) {
         assert has(feedback,"decision"), "pattern needs bound feedback"
         observation.pattern = episode.pattern
     }
+    if has(episode,"formula") {
+        assert has(feedback,"decision"), "formula needs bound feedback"
+        observation.formula = episode.formula
+    }
     if has(episode,"list_stage") {
         assert has(feedback,"decision"), "list stage needs bound feedback"
         observation.list_stage = episode.list_stage
@@ -78,12 +82,21 @@ fn remember_decision(memo, event, vector, estimate, status, review) {
     for episode in memo.episodes {
         if len(memo.episodes) < 64 or i > 0 { kept = kept + [episode] } else {
             memo.clock = memo.clock + 1
+            for s in memo.samples {
+                if s.source == episode.source and has(s,"formula") { s.formula = null }
+            }
             memo = retain_effect(memo,episode.task,episode.outcome == "VERIFIED_SUCCESS",episode.outcome == "VERIFIED_FAILURE",episode.outcome == "PROPOSED")
         }
         i = i + 1
     }
     memo.clock = memo.clock + 1
     let episode = {"id":identity,"task":event.task_sha256,"proposal":event.proposal_sha256, "features":vector,"score":estimate,"decision":status,"outcome":"PROPOSED","source":"","tick":memo.clock, "procedure":review.procedure,"contract":review.contract,"fact_key":review.fact_key,"fact_id":review.fact_id}
+    // Upgrade only when a list decision has complete case information.
+    // Earlier observations still protect exact task/proposal repeats.
+    if has(review,"formula") {
+        memo.schema = "syn-agent.memory/v4"
+        episode.formula = review.formula
+    }
     if has(review,"list_stage") { episode.list_stage = review.list_stage }
     if has(review,"composition") { episode.composition = review.composition }
     if has(review,"recipe") { episode.recipe = review.recipe }

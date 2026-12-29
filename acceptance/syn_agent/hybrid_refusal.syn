@@ -1,0 +1,35 @@
+// The new example still agrees with the failed two-term expression.
+let rows = []
+for r in test_lesson(2).rows {
+    let y = r[1]
+    for x in r[0] { if x > 0 { y = y+2*x } }
+    if len(r[0]) <= 16 { rows = rows+[[r[0],r[1],y]] }
+}
+let mode = "generated feature examples"
+let failed = case_feedback(case_input(rows,mode,test_memory(),"a"),"a",false)
+assert failed.schema == "syn-agent.memory/v4" and len(failed.samples[0].formula.value) == 2, "lost formula"
+let extended = [[[3,-1,2],1,11]]+rows
+let retry = case_input(extended,mode,failed,"b")
+let refused = transition(retry)
+assert refused.action == "ABSTAIN" and refused.candidate.diff_text == "", "repeated after extension"
+assert refused.review.observations[0].kind == "case_refusal" and refused.review.observations[0].applicable == 1, "missing reason"
+let same = {"name":"output","rows":extended}
+let statement = retry.task.statement
+assert refused_formulas(failed,same,statement).features == [failed.samples[0].formula.value], "case identity"
+assert refused_formulas(failed,same,statement+" changed").features == [], "changed statement"
+let shorter = {"name":"output","rows":[rows[0],rows[1],rows[2]]}
+assert refused_formulas(failed,shorter,statement).features == [], "missing examples"
+assert refused_formulas(failed,{"name":"other","rows":extended},statement).features == [], "other function"
+let older = failed.samples[0].formula
+older.builder = "list.patch/v0"
+failed.episodes[0].formula.builder = "list.patch/v0"
+check_memory(failed,"hybrid")
+let revised = case_input(extended,mode,failed,"c")
+revised.event.task_sha256 = "a"*64
+let proposal = transition(revised)
+assert proposal.action == "RETAIN_LOCAL", "new renderer blocked"
+revised.event.kind = "LOCAL_READY"
+revised.event.candidate = proposal.candidate
+revised.event.proposal_sha256 = "a"*64
+assert transition(revised).action == "SUBMIT_LOCAL", "stale exact veto"
+print("case refusal passed")

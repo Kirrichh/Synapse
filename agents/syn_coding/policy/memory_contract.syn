@@ -13,14 +13,14 @@ fn effect_hint(success, failure, unverified) {
 fn extension_count(row) {
     let count = 0
     for field in row {
-        if field == "basis_keys" or field == "rule" or field == "pattern" or field == "recipe" or field == "list_stage" or field == "composition" {
+        if field == "basis_keys" or field == "rule" or field == "pattern" or field == "recipe" or field == "list_stage" or field == "composition" or field == "formula" {
             count = count + 1
         }
     }
     return count
 }
 fn check_memory(memo, namespace) {
-    assert memo.schema == "syn-agent.memory/v3" and len(memo) == 11, "unknown memory schema"
+    assert has(["syn-agent.memory/v3","syn-agent.memory/v4"],memo.schema) and len(memo) == 11, "unknown memory schema"
     assert memo.namespace == namespace, "foreign agent memory namespace"
     assert type(memo.clock) == "int" and memo.clock >= 0, "logical clock"
     assert type(memo.round) == "int" and memo.round >= 0 and memo.round <= 1000000000, "policy round"
@@ -98,6 +98,12 @@ fn check_memory(memo, namespace) {
         check_program_evidence(memo,sample)
     }
     for row in memo.episodes + memo.samples {
+        if has(row,"formula") {
+            assert memo.schema == "syn-agent.memory/v4", "formula requires v4 memory"
+            if row.formula == null {
+                assert has(row,"label"), "missing decision formula"
+            } else { check_formula(row) }
+        }
         if has(row,"composition") { composition_origin(row,memo) }
     }
     assert memo.weights == train(memo.samples), "weights do not match retained evidence"

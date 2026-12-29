@@ -109,15 +109,11 @@ fn list_question(fits, probes, size) {
     return {"reason":"NEED_EXPERIMENT","observations":[best]}
 }
 fn list_library(memo, target) {
-    let blocked = []
-    for s in memo.samples {
-        if has(s,"list_stage") and s.label < 0 { blocked = blocked + [s.list_stage] }
-    }
     let maps = []
     let updates = []
     for s in memo.samples {
         if has(s,"list_stage") {
-            if s.list_stage.schema == "list.stage/v1" and s.task != target and live_lesson(s,memo) and not has(blocked,s.list_stage) {
+            if s.list_stage.schema == "list.stage/v1" and s.task != target and live_lesson(s,memo) {
                 if s.list_stage.factor == 0 { maps = maps + [s] } else { updates = updates + [s] }
             }
         }
@@ -133,7 +129,7 @@ fn list_compose(lib, lesson) {
                 let p = list_program(x.list_stage.gate,x.list_stage.transform,y.list_stage.factor,lesson.kind)
                 if not has(seen,p) {
                     seen = seen + [p]
-                    if list_fits(p,lesson.rows) { choices = choices + [{"program":p,"sources":[x,y]}] }
+                    if list_fits(p,lesson.rows) and not has(lesson.blocked.program,p) { choices = choices + [{"program":p,"sources":[x,y]}] }
                 }
             }
         }
@@ -159,7 +155,7 @@ fn list_search(lesson, memo, target) {
             for k in factors {
                 let p = list_program(g,op,k,lesson.kind)
                 tested = tested + 1
-                if list_fits(p,lesson.rows) {
+                if list_fits(p,lesson.rows) and not has(lesson.blocked.program,p) {
                     if first == 0 { first = tested }
                     let signature = list_signature(p,probes)
                     if not has(signatures,signature) {

@@ -114,19 +114,15 @@ fn lag_infer(rows, baseline) {
 }
 // Use a verified update on every prefix, optionally after squaring.
 // No stored source, raw observations or generated instructions are executed.
-fn lag_transfer(rows, memo, target) {
-    let blocked = []
-    for s in memo.samples {
-        if has(s,"list_stage") and s.label < 0 { blocked = blocked + [s.list_stage] }
-    }
+fn lag_transfer(rows, memo, target, blocked) {
     let fits = []
     let seen = []
     for s in memo.samples {
-        if has(s,"list_stage") and s.list_stage.schema == "list.delta/v1" {
-            if s.task != target and live_lesson(s,memo) and not has(blocked,s.list_stage) and not has(seen,s.list_stage) {
+        if has(s,"list_stage") {
+            if s.list_stage.schema == "list.delta/v1" and s.task != target and live_lesson(s,memo) and not has(seen,s.list_stage) {
                 seen = seen + [s.list_stage]
                 for op in ["raw","square"] {
-                    if lag_matches(s.list_stage.terms,op,rows) {
+                    if not has(blocked,[s.list_stage.terms,op]) and lag_matches(s.list_stage.terms,op,rows) {
                         fits = fits + [{"stage":s.list_stage,"op":op,"source":s.source,"task":s.task}]
                     }
                 }

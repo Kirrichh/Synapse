@@ -1,0 +1,21 @@
+let history = test_parents()
+let expected = [[1,[0,0,"raw",1]],[2,[4,-1,"raw",1]],[1,[4,-1,"abs",1]]]
+let result = investigate(test_lesson(2),history,"c"*64)
+assert result.reason == "LOCAL_HYBRID_SYNTHESIS", "missing hybrid"
+assert result.features == expected and result.keys == ["a"*64,"b"*64], "wrong transferred operation"
+assert result.observations[0].coverage.survivors == 1, "not globally unique"
+assert investigate(test_lesson(3),history,"c"*64).reason == "NO_PARAMETER_FIT", "outside gain set"
+let invalid = test_lesson(2)
+let short = []
+for i in range(9) { short = short+[invalid.rows[i]] }
+invalid.rows = short+[[stress_check(),-2,0]]
+assert investigate(invalid,history,"c"*64).reason == "FEATURE_COUNTEREXAMPLE", "ignored control"
+let other = test_teach(test_memory(),"a",[[1,[0,-1,"raw",2]],[1,[0,-1,"raw",3]]])
+other = test_teach(other,"b",[[1,[0,-1,"raw",2]],[-1,[0,-1,"raw",3]]])
+assert investigate(test_lesson(2),other,"c"*64).reason == "NO_PARAMETER_TEMPLATE", "unrelated teachers"
+assert investigate(test_lesson(2),test_memory(),"c"*64).reason == "NO_PARAMETER_TEMPLATE", "empty memory"
+assert investigate(test_lesson(2),history,"a"*64).reason == "NO_PARAMETER_TEMPLATE", "self transfer"
+let swapped = test_teach(test_memory(),"a",[[1,[0,-1,"raw",1]],[1,[0,-1,"abs",1]]])
+swapped = test_teach(swapped,"b",[[1,[0,-1,"raw",1]],[-1,[0,-1,"abs",1]]])
+assert investigate(test_lesson(2),swapped,"c"*64).reason == "NO_PARAMETER_FIT", "wrong coefficient unlocked"
+print("hybrid transfer passed")

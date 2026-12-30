@@ -1,0 +1,42 @@
+// Public rows cannot expose the cap. A failure must stop every spelling
+// of the same (uncapped) computation, including the fallback feature fit.
+fn capped_total(xs,seed) {
+    let y = seed
+    for x in xs { y = y+min(x*x,25) }
+    return [xs,seed,y]
+}
+let rows = []
+for r in test_lesson(2).rows {
+    if len(r[0]) <= 16 { rows = rows+[capped_total(r[0],r[1])] }
+}
+let mode = "signed list examples"
+let failed = case_feedback(case_input(rows,mode,test_memory(),"a"),"a",false)
+let original = failed.samples[0].formula
+assert original.value == list_program("all","square",1,"int"), "expected ordinary squares"
+assert list_run(original.value,[-8,1,6],1) != capped_total([-8,1,6],1)[2], "missing independent counterexample"
+let extended = rows+[capped_total([5,-5],2)]
+let retry = case_input(extended,mode,failed,"b")
+let lesson = list_lesson(retry.sources[0].text,retry.task.statement,"src/calc.py",agent_input.lf)
+lesson.blocked = refused_formulas(failed,lesson,retry.task.statement)
+let alternative = list_program("nonzero","square",1,"int")
+let square = [[1,[0,0,"raw",1]]]
+assert rejected_behavior(lesson.blocked,"program",alternative), "gate alias escaped"
+assert rejected_behavior(lesson.blocked,"features",square), "feature alias escaped"
+assert list_search(lesson,failed,"b"*64).reason == "NO_LIST_FIT", "gate alias entered search"
+let direct = feature_search(lesson,failed,"b"*64)
+assert direct.reason == "NO_FEATURE_FIT" and has(lesson.blocked.features,square), "alias entered feature inventory"
+let result = transition(retry)
+assert result.action == "ABSTAIN" and result.review.reason == "REJECTED_SOLUTION", "solution resubmitted"
+assert result.candidate.diff_text == "" and result.review.observations[0].compatible, "missing cause"
+let different = transition(case_input(rows+[capped_total([7],1)],mode,failed,"c"))
+assert different.review.reason != "REJECTED_SOLUTION", "contradictory new evidence blamed on veto"
+// Identical on singletons but different on a longer list or a skipped zero.
+let last = [[1,[0,-1,"raw",1]]]
+let window = [[[0,1],[1,-1]],"raw"]
+assert behavior_signature("lag",window,false) != behavior_signature("features",last,false), "lag lost"
+let skip = list_program("nonzero","square",1,"list")
+assert behavior_signature("program",skip,true) != behavior_signature("features",square,true), "skipped output lost"
+let difference = [[1,[3,-1,"raw",1]]]
+let delayed = [[[1,1],[2,-1]],"raw"]
+assert behavior_signature("features",difference,true) != behavior_signature("lag",delayed,true), "prefix mismatch"
+print("behavioral refusal passed")

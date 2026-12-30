@@ -1659,3 +1659,182 @@ its own local recovery block, even if every current caller is wrapped in a
 
 Future versions may introduce `throws GUARD_VIOLATION` or a non-throwing guard
 form by RFC; neither is part of Track B.1.
+
+## Text processing and model interactions
+
+### Pure text operations
+
+The interpreter, CVM and durable cognitive profile share these functions.
+They do not consume replay records. Matching is case-sensitive and indexes
+count Unicode code points. No normalization is implicit.
+
+| Expression | Result |
+| --- | --- |
+| `split(text, sep)` | A list preserving empty fields. An empty separator splits into code points. |
+| `join(sep, parts)` or `join(parts, sep)` | Exactly one string separator and one list of strings. No implicit conversions. |
+| `find(text, part)` | First zero-based index or -1. |
+| `contains(text, part)` | True when the substring occurs. |
+| `replace(text, old, new)` | All non-overlapping replacements, left to right. |
+| `strip(text)`, `upper(text)`, `lower(text)` | Trim outer whitespace or apply Unicode case mapping. |
+| `substring(text, start, end)` | Half-open slice. Negative offsets count from the end. Bounds are clipped. Omitting end takes the rest. |
+| `pick(text, choices)` | Strip the input and require an exact member. |
+| `extract_choice(text, choices)` | Prefer an exact match, otherwise require one distinct choice delimited by non-word characters or string boundaries. |
+
+Choices must be a nonempty list of distinct nonempty strings without outer
+whitespace. A missing or ambiguous choice is an error. Neither function changes
+model decoding. Extraction cannot interpret negation or authorize an action.
+The durable cognitive profile accepts indexing (including a split result)
+through the parser's single-argument indexing operation.
+
+```syn
+let fields = split("city=Berlin", "=")
+print(upper(fields[1]))
+print(pick(" billing ", ["billing", "tech"]))
+```
+
+A literal `thought` step now follows `prompt` interpolation. A bound
+`{name}` expands once. Unknown names remain literal and doubled braces escape
+a brace. Existing templates may now transmit bound values to the provider.
+Review templates before enabling a real provider. A thought is refused in
+an integrate transaction.
+
+### Named memory blocks
+
+An agent owns blocks alongside its short- and long-term records. In the
+interpreter, `Guide.memory.block_write(label, value, limit, truncate)` returns
+the stored string. Labels must be nonblank strings. Limit is a positive integer,
+defaulting to the previous budget or 500 code points for a new block.
+Overflow leaves the old block intact and raises an error unless the optional
+fourth argument is true. In that case the prefix fitting the budget is stored.
+
+```syn
+agent Guide { model "mock" }
+let mem = Guide.memory
+mem.block_write("summary", "abcdef", 4, true)
+print(mem.block_read("summary"))
+print(mem.block_list())
+print(mem.block_delete("summary"))
+```
+
+A missing read reports the available labels. Listing returns label, limit
+and length in label order. Deletion returns whether a block existed.
+A nonempty block map adds a version 1 `blocks` record to the memory snapshot.
+Old records load with no blocks. The interpreter restores the identity of
+an agent's memory and references to it. Writes participate in ordinary
+transaction rollback. The restricted overlay rejects host mutations.
+No block is automatically added to a provider prompt.
+
+### Local MCP tools
+
+The host explicitly binds a synchronous handler with
+`AgentRuntime.register_mcp_tool(name, description, input_schema, handler)`.
+Handlers take keyword arguments, return JSON data and retain the host's own
+authority. Only bind trusted handlers. A binding is live and excluded from
+snapshots. Rebind before continuing a restored run with new live calls.
+
+The interpreter exposes `Guide.tools_list()` and
+`Guide.tools_call("weather", {"days": 3})`. The latter returns `content`,
+`isError` and, on success, `structuredContent`. At the host boundary,
+`MCPToolRegistry.invoke` raises `ToolProtocolError` (code -32602) for a
+malformed request or unknown tool. The model-facing `call` converts that
+error into feedback with `_meta.kind` set to `protocol`. Schema and execution
+errors have kinds `validation` and `execution`. Handler exceptions are redacted.
+Retry decisions and retry limits belong to the caller.
+
+The registry uses local JSON Schema 2020-12 validation for type, properties,
+required, items, additionalProperties, enum, minimum, maximum, minLength,
+maxLength, minItems, maxItems, title and description. Extra properties are
+allowed unless the schema says otherwise. Unsupported keywords fail registration.
+The registry is an in-process adapter. External MCP transport and admission
+remain the responsibility of the existing SDK port.
+
+### Experimental run_syn
+
+`run_syn(source)` returns the printed lines of a computational Syn program,
+joined with newlines. Linux and Windows use separate isolation backends.
+Both start a fresh interpreter with an empty Syn environment and mock LLM. Allowed constructs include
+functions, variables, assignments, conditionals, loops, literal containers,
+indexing, arithmetic, direct calls to approved computation functions and
+`llm(prompt "...")`. Member methods, nested execution, agent declarations,
+tools, clocks, randomness and host capabilities are excluded.
+
+Limits per call are 64 KiB of UTF-8 input and output each, 1,000,000 loop
+iterations, a 256 MiB memory limit (Linux address space or Windows process
+commit), 4 CPU seconds and a 6 second parent timeout.
+Resource exhaustion or a rejected program fails the call. Linux workers
+require libseccomp.so.2 and kernel filter support. The worker loads its
+trusted runtime, reads bounded input, then installs a default-deny syscall
+filter before decoding or parsing that input. If policy installation fails,
+no user source is parsed or executed. The filter permits writes only to the
+response pipe, anonymous non-executable mappings and a short set of runtime
+operations. Opening files or sockets, creating processes and launching other
+programs are excluded. This filter is local to the action process.
+
+The Linux worker still shares its OS user and namespaces with the parent.
+
+On Windows 10 or later the launcher passes the standard handles to a
+fresh AppContainer SID with no requested capabilities. Process creation
+atomically attaches a one-process job with kill-on-close and memory
+and CPU limits. The worker checks job membership and its AppContainer
+token before parsing. The Windows process environment receives only
+the system directory as `SystemRoot`. Python, its libraries and Synapse
+must already be readable and executable by the container. A private
+checkout may be inaccessible. No ACLs are changed, no profile is installed
+and there is no fallback to unrestricted execution. Files explicitly
+available to AppContainers remain subject to Windows access rules.
+Windows uses OS access checks and the Syn computation profile. It does
+not reproduce the Linux syscall filter.
+
+These process controls complement the language subset. Use a separate
+OS isolation boundary for hostile workloads. Replaying a recorded outcome
+does not require starting a worker or loading libseccomp.
+
+The interpreter and host-backed VM record `run_syn`. The interpreter records
+tool listing and invocation. These effects are refused in integrate, policy
+guards and fractured subagents. A SHA-256 digest binds the recorded result
+to its arguments, including the agent name for tools. Replay consumes the
+matching entry without dispatching the live action. Worker errors are recorded.
+Tool results and printed output can contain sensitive data and enter the
+journal. Keep such data out of actions that will be recorded.
+The durable cognitive profile excludes these actions and agent member calls.
+
+### Bounded numeric operations on lists
+
+The interpreter and host-backed VM expose the following pure functions.
+They do not mutate inputs, require host permissions or consume journal entries.
+An input vector is a list of 1 through 4096 finite numbers. Integers must fit
+in 4096 magnitude bits. Booleans are excluded. Paired vectors require equal
+lengths. Invalid domains, shape errors and unrepresentable results fail the call.
+
+- `vadd(a,b)`, `vsub(a,b)`, `vmul(a,b)` apply arithmetic element by element.
+  `scale(v,k)` multiplies by a scalar. `clip(v,low,high)` clamps inclusively.
+- `dot(a,b)` returns an exact integer for integer inputs. With floats it
+  sums exact rational products of the input values before converting once
+  to float. This cannot recover precision already lost in the inputs.
+- `norm(v)` and `distance(a,b)` use Euclidean length. `normalize(v)`
+  and `cosine(a,b)` require nonzero directions. `argmin(v)` and
+  `argmax(v)` return the first zero-based index in a tie.
+- `variance(v)` and `covariance(a,b)` use the population denominator.
+  `correlation(a,b)` is Pearson correlation and rejects constant series.
+  `softmax(v)` subtracts the maximum before exponentiation. `entropy(v)`
+  returns Shannon entropy in bits for nonnegative probabilities summing
+  to one within an absolute tolerance of 1e-12. Zero terms contribute zero.
+- Matrices are rectangular lists of rows with both dimensions in 1..32.
+  `transpose(A)` swaps axes. `matmul(A,B)` requires matching inner dimensions.
+  `matrix_rank(A)`, `solve_exact(A,b)` and `least_squares(A,b)` require
+  integer inputs of at most 48 magnitude bits, including the right hand side.
+  The latter two return a list of reduced [numerator, denominator] pairs with
+  positive denominators. A square nonsingular system is required for the
+  exact solve. Least squares requires full column rank and solves the normal
+  equations in exact arithmetic.
+
+For example, `dot([1,3,1],[4,6,9])` returns 31 and
+`solve_exact([[2,0],[0,3]],[1,1])` returns [[1,2],[1,3]].
+Floating transcendental functions depend on platform math libraries.
+Use exact operations when results must agree bit for bit across hosts.
+
+Numeric work consumes additional fuel. For valid inputs the charge is the
+vector length, or for an m by n matrix, m*n for transpose, m*n*p for a
+product with p output columns, m*n*min(m,n) for rank and exact solve, and
+m*n*(n+1) + n^3 for least squares. The charge estimates arithmetic work,
+independently of operand bit lengths. The numeric limits still apply.

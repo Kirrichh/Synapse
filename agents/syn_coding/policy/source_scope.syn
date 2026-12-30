@@ -1,0 +1,64 @@
+fn starts_with(text, prefix) {
+    return substring(text,0,len(prefix)) == prefix
+}
+fn path_in_scope(path, scopes) {
+    if type(path) != "str" or len(path) == 0 or len(path) > 256 or starts_with(path,"/") { return false }
+    let segment = ""
+    for character in path + "/" {
+        if character == "/" {
+            if segment == "" or segment == "." or segment == ".." or lower_text(segment) == ".git" { return false }
+            segment = ""
+        } else {
+            if not ((character >= "a" and character <= "z") or (character >= "A" and character <= "Z") or (character >= "0" and character <= "9") or character == "_" or character == "-" or character == ".") { return false }
+            segment = segment + character
+        }
+    }
+    for root in scopes { if path == root or starts_with(path,root + "/") { return true } }
+    return false
+}
+fn source_materials(input) {
+    assert type(input.sources) == "list" and len(input.sources) <= 64, "delivered source budget"
+    let result = []
+    let total = 0
+    for source in input.sources {
+        if source.role == "REFERENCE" and source.revision == input.task.repository_revision and source.applicability == "UNASSESSED" and path_in_scope(source.path,input.task.allowed_scope) {
+            assert type(source.text) == "str" and len(source.text) > 0 and len(source.text) <= 16384, "source text budget"
+            assert ends_with(source.text,input.text_format.line_feed) and not contains(source.text,input.text_format.carriage_return), "source line endings"
+            let duplicate = false
+            for other in result {
+                if other.path == source.path {
+                    assert other.text == source.text, "ambiguous delivered source"
+                    duplicate = true
+                }
+            }
+            if not duplicate {
+                result = result + [{"path":source.path,"text":source.text}]
+                total = total + len(source.text)
+            }
+        }
+    }
+    assert len(result) <= 8 and total <= 32768, "local planning source budget"
+    return result
+}
+fn replace_unique(text, old, replacement) {
+    // Callers distinguish absent, unique and ambiguous. Search one code
+    // point after the first start to catch overlaps such as aa in aaa.
+    assert len(old) > 0, "empty match"
+    let first = find(text,old)
+    if first < 0 { return {"text":text,"count":0} }
+    if contains(substring(text,first + 1),old) { return {"text":text,"count":2} }
+    return {"text":replace(text,old,replacement),"count":1}
+}
+fn diff_body(text, marker, line_feed) {
+    let parts = split(text,line_feed)
+    let lines = len(parts) - 1
+    if lines == 0 { return {"text":marker,"lines":0} }
+    let complete = len(text) - len(parts[lines]) - len(line_feed)
+    let body = replace(substring(text,0,complete),line_feed,line_feed + marker)
+    return {"text":marker + body + line_feed,"lines":lines}
+}
+fn local_diff(path, original, rewritten, lf) {
+    let before = diff_body(original,"-",lf)
+    let after = diff_body(rewritten,"+",lf)
+    return "diff --git a/" + path + " b/" + path + lf + "--- a/" + path + lf + "+++ b/" + path + lf + "@@ -1," + str(before.lines) + " +1," + str(after.lines) + " @@" + lf + before.text + after.text
+}

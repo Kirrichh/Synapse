@@ -1,0 +1,23 @@
+// The same window supports both raw and squared prefix operations.
+let review = public_review()
+review.list_stage = {"schema":"list.delta/v1","terms":[[0,1],[5,-1]]}
+let pending = remember_decision(test_memory(),test_event("a"),[1,1,1,0,1,0,0,0],0,"SUBMIT",review)
+let basis = receive_feedback(pending,test_label("a"))
+let rows = [[[2,-1,3],0,[4,5,14]]]
+for sign in [1,-1] {
+    rows = rows+[[[sign]+[0]*9,0,[1,1,1,1,1,0,0,0,0,0]]]
+}
+let mode = "verified lag operations"
+let rejected = case_feedback(case_input(rows,mode,basis,"b"),"b",false)
+let sample = rejected.samples[1]
+assert sample.formula.value == [[[0,1],[5,-1]],"square"] and sample.basis_keys == ["a"*64], "lag identity"
+let retry = transition(case_input(rows+[[[3],1,[10]]],mode,rejected,"c"))
+assert retry.action == "ABSTAIN" and retry.review.reason == "REJECTED_SOLUTION", "lag retry"
+assert retry.review.observations[0].compatible, "lost lag failure"
+let raw_rows = [[[2,-1,3],0,[2,1,4]]]
+for sign in [1,-1] {
+    raw_rows = raw_rows+[[[sign]+[0]*9,0,[sign,sign,sign,sign,sign,0,0,0,0,0]]]
+}
+let next = transition(case_input(raw_rows,mode,rejected,"d"))
+assert next.action == "RETAIN_LOCAL" and next.review.formula.value[1] == "raw", "lost window"
+print("lag refusal passed")

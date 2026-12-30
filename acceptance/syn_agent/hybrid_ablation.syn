@@ -1,0 +1,23 @@
+// Mechanism comparison only. Run on a clean bundle, then on test copies
+// with both neural shortlists disabled, or with only one-step scoring.
+// Keep the observed rows, parent memory and goal identical.
+fn compare_questions(k) {
+    let memo = test_parents()
+    let lesson = {"strategy":"hybrid","rows":[[[],0,0],[[],1,1],[[],2,2]],"scan":false}
+    let path = []
+    let residual = []
+    for step in range(13) {
+        let response = investigate(lesson,memo,"c"*64)
+        if response.reason != "NEED_EXPERIMENT" {
+            return [k,response.reason,step,residual,path]
+        }
+        let q = response.observations[0]
+        if q.phase == "separate" {
+            residual = residual+[q.coverage.survivors]
+            path = path+[q.a]
+        }
+        lesson.rows = lesson.rows+[[q.a,q.b,answer(q.a,q.b,k)]]
+    }
+    return [k,"BUDGET",13,residual,path]
+}
+for k in [2,-2] { print(compare_questions(k)) }

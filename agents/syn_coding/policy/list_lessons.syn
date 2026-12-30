@@ -1,0 +1,218 @@
+// Signed list lessons have a fixed data-only syntax. Parse only the exact
+// source and statement pair. Nothing in a case becomes executable text.
+fn sequence_data(token, limit, bound) {
+    if not starts_with(token,"[") or not ends_with(token,"]") { return {"ok":false} }
+    if token == "[]" { return {"ok":true,"value":[]} }
+    let parts = split(substring(token,1,len(token)-1),",")
+    if len(parts) > limit { return {"ok":false} }
+    let values = []
+    for part in parts {
+        let n = bounded_study_number(part,bound)
+        if not n.ok or str(n.value) != part { return {"ok":false} }
+        values = values + [n.value]
+    }
+    return {"ok":true,"value":values}
+}
+// Version the renderer independently of the memory layout. Change this
+// identity when the emitted list, lag or feature code changes.
+fn list_builder() { return "list.patch/v1" }
+fn decision_formula(lesson,statement,result) {
+    let kind = "program"
+    let value = {}
+    if has(result,"features") {
+        kind = "features"
+        value = result.features
+    } else {
+        if has(result,"lag") {
+            kind = "lag"
+            value = [result.lag,result.op]
+        } else { value = result.program }
+    }
+    return {"builder":list_builder(),"name":lesson.name,"statement":statement,"rows":lesson.rows,"kind":kind,"value":value}
+}
+fn check_formula(row) {
+    let f = row.formula
+    if type(f) == "dict" and has(f,"kind") and f.kind == "polynomial" { return check_polynomial_case(row) }
+    assert row.procedure == "public" and not has(row,"rule") and not has(row,"recipe") and not has(row,"pattern"), "list formula ownership"
+    assert type(f) == "dict" and len(f) == 6 and type(f.builder) == "str" and len(f.builder) > 0 and len(f.builder) <= 64, "formula version"
+    assert type(f.name) == "str" and len(f.name) >= 3 and len(f.name) <= 64 and type(f.statement) == "str" and starts_with(f.statement,"Implement " + f.name + " in "), "formula case"
+    assert type(f.rows) == "list" and len(f.rows) >= 3 and len(f.rows) <= 20, "formula examples"
+    let seen = []
+    for r in f.rows {
+        assert type(r) == "list" and len(r) == 3 and type(r[0]) == "list" and len(r[0]) <= 17 and type(r[1]) == "int", "example inputs"
+        assert not has(seen,[r[0],r[1]]), "duplicate example"
+        seen = seen + [[r[0],r[1]]]
+        let outputs = r[2]
+        if type(outputs) == "int" { outputs = [outputs] }
+        assert type(outputs) == "list" and len(outputs) <= 17, "example outputs"
+        for n in r[0]+outputs { assert type(n) == "int" and abs(n) <= 336, "example value" }
+    }
+    let v = f.value
+    if f.kind == "features" {
+        if len(v) == 3 {
+            for pair in two_terms(v) { validate_feature_stage({"schema":"list.feature/v1","terms":pair}) }
+        } else { validate_feature_stage({"schema":"list.feature/v1","terms":v}) }
+    } else {
+        if f.kind == "lag" {
+            assert type(v) == "list" and len(v) == 2 and has(["raw","square"],v[1]), "lag operation"
+            validate_changes({"schema":"list.delta/v1","terms":v[0]})
+        } else {
+            assert f.kind == "program" and type(v) == "dict" and len(v) == 4 and has(list_gates(),v.gate) and has(list_maps(),v.transform), "list formula"
+            assert type(v.factor) == "int" and has([0,1,-1,2],v.factor) and has(["int","list"],v.out), "list result"
+        }
+    }
+    if has(row,"composition") { assert f.kind == "features" and row.composition.terms == v, "composition mismatch" }
+    if has(row,"list_stage") {
+        let s = row.list_stage
+        if s.schema == "list.feature/v1" { assert f.kind == "features" and s.terms == v, "feature mismatch" }
+        if s.schema == "list.delta/v1" { assert f.kind == "lag" and v == [s.terms,"raw"], "lag mismatch" }
+        if s.schema == "list.stage/v1" { assert f.kind == "program" and v == list_program(s.gate,s.transform,s.factor,v.out), "program mismatch" }
+    }
+}
+// The statement includes the output mode. Compare complete examples as
+// a set so reordering or adding a row cannot revive a failed candidate.
+fn matches_case(f,name,statement,rows) {
+    if f == null { return false }
+    let builder = list_builder()
+    if f.kind == "polynomial" { builder = polynomial_builder() }
+    if f.builder != builder or f.name != name or f.statement != statement { return false }
+    for r in f.rows { if not has(rows,r) { return false } }
+    return true
+}
+// Compare values on independent controls. The one-element inputs cover
+// every gate and both initial states. Longer inputs exercise all lags,
+// differences, products and strides. Include every prefix, not just totals.
+fn behavior_controls() {
+    return [[-3,0,1,2,-1,0,2,1,-1,3,4,-2,-2,0,2,-3],[2,1,-4,-1,-1,2,-3,3,0,-2,1,2,0,1,0,4],[-1,0,0,0,0,0,0,0]]
+}
+fn behavior_path(kind,v,xs,seed) {
+    if kind == "features" { return feature_trace(v,xs,seed,true) }
+    if kind == "lag" { return lag_trace(v[0],v[1],xs,seed) }
+    if v.out == "list" { return list_run(v,xs,seed) }
+    let path = []
+    let prefix = []
+    for x in xs {
+        prefix = prefix+[x]
+        path = path+[list_run(v,prefix,seed)]
+    }
+    return path
+}
+fn behavior_signature(kind,v,scan) {
+    let values = []
+    let probes = list_witnesses()
+    if kind == "program" { values = list_signature(v,probes) } else {
+        for p in probes {
+            let y = behavior_path(kind,v,p[0],p[1])
+            if scan { values = values+[y] } else { values = values+[y[0]] }
+        }
+    }
+    let paths = []
+    for xs in behavior_controls() { paths = paths+[behavior_path(kind,v,xs,0)] }
+    return {"singles":values,"paths":paths}
+}
+fn rejected_behavior(blocked,kind,v) {
+    if len(blocked.signatures) == 0 { return false }
+    if has(blocked[kind],v) { return true }
+    return has(blocked.signatures,behavior_signature(kind,v,blocked.scan))
+}
+fn fits_case(f,scan,rows) {
+    if f.kind == "program" { return list_fits(f.value,rows) }
+    if f.kind == "features" { return feature_consistent(f.value,rows,scan) }
+    for r in rows {
+        let path = behavior_path(f.kind,f.value,r[0],r[1])
+        if scan {
+            if path != r[2] { return false }
+        } else {
+            let y = r[1]
+            if len(path) > 0 { y = path[len(path)-1] }
+            if y != r[2] { return false }
+        }
+    }
+    return true
+}
+fn refused_formulas(memo,lesson,statement) {
+    let blocked = {"signatures":[],"hit":false,"scan":type(lesson.rows[0][2]) == "list","features":[],"lag":[],"program":[]}
+    for s in memo.samples {
+        if s.label < 0 and has(s,"formula") {
+            let f = s.formula
+            if matches_case(f,lesson.name,statement,lesson.rows) {
+                let signature = behavior_signature(f.kind,f.value,blocked.scan)
+                if not has(blocked.signatures,signature) { blocked.signatures = blocked.signatures+[signature] }
+                if fits_case(f,blocked.scan,lesson.rows) { blocked.hit = true }
+                if f.kind == "features" {
+                    blocked.features = blocked.features + [f.value]
+                }
+                if f.kind == "lag" { blocked.lag = blocked.lag + [f.value] }
+                if f.kind == "program" { blocked.program = blocked.program + [f.value] }
+            }
+        }
+    }
+    return blocked
+}
+fn list_lesson(text, statement, path, lf) {
+    let bad = {"ok":false}
+    let lines = split(text,lf)
+    if len(lines) < 9 or len(lines) > 26 { return bad }
+    let name = substring(lines[0],11)
+    if len(name) < 3 or len(name) > 64 { return bad }
+    if name[0] < "a" or name[0] > "z" { return bad }
+    for c in name {
+        if not ((c >= "a" and c <= "z") or (c >= "0" and c <= "9") or c == "_") { return bad }
+    }
+    if has(["type","int","list","def","try","class","pass","global","import","from","return","with","for","while","else","elif","and","not","del","except","finally","yield","continue","break","raise","assert","async","await","lambda","nonlocal"],name) { return bad }
+    let prefix = "Implement " + name + " in " + path
+    let transfer = statement == prefix + " from verified list stages."
+    let recall = statement == prefix + " from verified lag operations."
+    let infer = statement == prefix + " from signed lag examples."
+    let discover = statement == prefix + " from generated feature examples."
+    let scan = statement == prefix + " from verified feature operations."
+    let strategy = ""
+    for choice in ["audited","ranked","composed","adaptive","expanding","hybrid"] {
+        if statement == prefix + " from " + choice + " feature operations." { strategy = choice }
+    }
+    if strategy != "" { discover = true }
+    if not discover and not scan and not recall and not infer and not transfer and statement != prefix + " from signed list examples." { return bad }
+    let end = len(lines)-5
+    if lines[end] != "# end-list" or lines[end+1] != "def " + name + "(a, b):" or lines[end+2] != "    raise NotImplementedError" or lines[end+3] != "" or lines[end+4] != "" { return bad }
+    let rows = []
+    let seen = []
+    let kind = ""
+    for i in range(1,end) {
+        let bound = 120
+        if discover or scan { bound = 192 }
+        if not starts_with(lines[i],"# case: ") or len(lines[i]) > bound { return bad }
+        let fields = split(substring(lines[i],8)," | ")
+        if len(fields) != 3 { return bad }
+        let limit = 8
+        if recall or (not transfer and not starts_with(fields[2],"[")) { limit = 12 }
+        let legacy = not discover and not scan
+        if discover or scan or (limit == 12 and not infer and not recall) { limit = 16 }
+        if strategy != "" or scan { limit = 17 }
+        let xs = sequence_data(fields[0],limit,256)
+        let seed = study_number(fields[1])
+        if not xs.ok or not seed.ok or str(seed.value) != fields[1] { return bad }
+        if len(xs.value) == 17 and (xs.value != stress_check() or seed.value != -2) { return bad }
+        if legacy and len(xs.value) > 12 and (xs.value != feature_check() or seed.value != 1) { return bad }
+        if (strategy != "" or scan) and xs.value == feature_check() and seed.value != 1 { return bad }
+        // Only the fixed stress signal needs a wider label range. Its
+        // three largest absolute columns are 79, 57, 31 at gain two.
+        let label_bound = 256
+        if len(xs.value) == 17 { label_bound = 336 }
+        let key = [xs.value,seed.value]
+        if has(seen,key) { return bad }
+        seen = seen + [key]
+        let label = {}
+        if starts_with(fields[2],"[") { label = sequence_data(fields[2],limit,label_bound) } else {
+            label = bounded_study_number(fields[2],label_bound)
+            if str(label.value) != fields[2] { return bad }
+        }
+        if not label.ok { return bad }
+        if kind != "" and kind != type(label.value) { return bad }
+        kind = type(label.value)
+        rows = rows + [[xs.value,seed.value,label.value]]
+    }
+    if (recall or scan) and kind != "list" or (infer or discover) and kind != "int" { return bad }
+    if (scan or discover) and name == "abs" { return bad }
+    if len(rows) > 8 and (transfer or (kind == "list" and not recall and not scan)) { return bad }
+    return {"ok":true,"name":name,"transfer":transfer,"rows":rows,"kind":kind,"recall":recall,"infer":infer,"discover":discover,"scan":scan,"strategy":strategy}
+}

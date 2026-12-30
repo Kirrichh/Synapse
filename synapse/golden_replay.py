@@ -15,12 +15,14 @@ from pathlib import Path
 from typing import Any, Dict, Iterable, Optional, TYPE_CHECKING
 
 from synapse.lexer import Lexer
+from synapse.program_state import detached
 from synapse.parser import Parser
 from synapse.interpreter import Interpreter, RuntimeMode
 from synapse.builtins import LLMBackend
 if TYPE_CHECKING:
     from synapse.llm import LLMResult
 from synapse.runtime.host_abi import HOST_ABI_VERSION
+from synapse.runtime.replay_engine import BOUND_EFFECTS, TOOL_EFFECTS, effect_arguments
 from synapse.runtime.vm_routing import RECORDED_SIDE_EFFECT_HOST_SYMBOLS
 from synapse.version import LANGUAGE_VERSION, RUNTIME_VERSION, SPEC_VERSION
 
@@ -274,7 +276,7 @@ class CacheOnlyLLMBackend(LLMBackend):
 
 
 class RecordedSideEffects:
-    """The values replay --mock serves the recorded nondeterministic builtins (``time``, ``random``, ``uuid``).
+    """The values replay --mock serves for recorded builtins and tools.
 
     A recording appends every value one of these builtins drew as a
     ``side_effect`` event. Mock replay serves each builtin its recorded values
@@ -285,10 +287,10 @@ class RecordedSideEffects:
     """
 
     def __init__(self, history: Iterable[dict[str, Any]]):
-        self.results: Dict[str, list] = {name: [] for name in sorted(RECORDED_SIDE_EFFECT_HOST_SYMBOLS)}
+        self.results: Dict[str, list] = {name: [] for name in sorted(RECORDED_SIDE_EFFECT_HOST_SYMBOLS | TOOL_EFFECTS)}
         for event in history:
             if event.get("type") == "side_effect" and event.get("name") in self.results:
-                self.results[event["name"]].append(event.get("result"))
+                self.results[event["name"]].append(event)
 
     def registry(self, builtins: Dict[str, Any]) -> Dict[str, Any]:
         """``builtins`` with every recorded builtin served from the record instead of drawn live."""
@@ -303,7 +305,12 @@ class RecordedSideEffects:
                 raise DeterministicReplayError(
                     f"SIDE_EFFECT unresolved in mock replay: {name} occurred more often than recorded"
                 )
-            return self.results[name].pop(0)
+            event = self.results[name].pop(0)
+            if name in BOUND_EFFECTS and event.get("args") != effect_arguments(name, _args):
+                raise DeterministicReplayError(f"side effect arguments changed: {name}")
+            if name == "run_syn" and "error" in event:
+                raise RuntimeError(event["error"])
+            return detached(event.get("result"))
         return recorded
 
 

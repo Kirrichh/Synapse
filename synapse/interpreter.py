@@ -13,7 +13,8 @@ import json
 import os
 from functools import lru_cache
 from .ast import *
-from .builtins import BUILTINS, LLMBackend, AgentRuntime, DurableActorRef, DurablePromise
+from .pure_operations import NUMERIC_NAMES, work_units
+from .builtins import BUILTINS, LLMBackend, AgentRuntime, Memory, DurableActorRef, DurablePromise
 from .metrics import SynapseMetrics
 from .hardening import hash_event_chain, verify_event_chain, canonical_json
 from .runtime.dataflow import Executor as GraphExecutor, GraphViolation
@@ -505,6 +506,8 @@ class Environment:
             return {str(k): self._json_safe(v) for k, v in value.items()}
         if isinstance(value, AgentRuntime):
             return {"__type__": "agent", "data": value.to_dict()}
+        if isinstance(value, Memory):
+            return {"__type__": "agent_memory", "data": value.to_dict()}
         if isinstance(value, DurableActorRef):
             return {"__type__": "durable_actor_ref", "data": value.to_dict()}
         if isinstance(value, DurablePromise):
@@ -534,7 +537,7 @@ class Environment:
         seen: Dict[int, List[List[Any]]] = {}
 
         def walk(value: Any, path: List[Any]) -> None:
-            if isinstance(value, (dict, list, AgentRuntime, DurableActorRef, DurablePromise)):
+            if isinstance(value, (dict, list, AgentRuntime, Memory, DurableActorRef, DurablePromise)):
                 if id(value) in seen:
                     seen[id(value)].append(path)
                     return
@@ -550,6 +553,7 @@ class Environment:
         while scope is not None:
             for name, agent in scope.agents.items():
                 walk(agent, [*prefix, "agents", name])
+                walk(agent.memory, [*prefix, "agents", name, "memory"])
             for name, value in scope.variables.items():
                 walk(value, [*prefix, "variables", name])
             scope, prefix = scope.parent, [*prefix, "parent"]
@@ -560,6 +564,8 @@ class Environment:
         if isinstance(value, list):
             return [cls._restore_value(v) for v in value]
         if isinstance(value, dict):
+            if value.get("__type__") == "agent_memory":
+                return Memory.from_dict(value["data"])
             if value.get("__type__") == "agent":
                 return AgentRuntime.from_dict(value["data"])
             if value.get("__type__") == "durable_actor_ref":
@@ -604,6 +610,8 @@ class Environment:
             value = data[path[index]]
             for key in path[index + 1:]:
                 value = value[key]
+            if path[index] == "agents" and len(path) == index + 3 and path[-1] == "memory":
+                return {"__type__": "agent_memory", "data": value}
             # The agents table holds an agent's data; any other position records the agent with its type.
             return {"__type__": "agent", "data": value} if path[index] == "agents" and len(path) == index + 2 else value
         except (KeyError, IndexError, TypeError) as exc:
@@ -616,6 +624,8 @@ class Environment:
         holder = scope.variables if path[index] == "variables" else scope.agents
         for key in path[index + 1:-1]:
             holder = holder[key]
+        if isinstance(holder, AgentRuntime) and path[-1] == "memory":
+            return vars(holder), "memory"
         return holder, path[-1]
 
 
@@ -807,9 +817,10 @@ class Interpreter:
     Replay semantics in MVP favor debuggability: fracture events remain explicit.
     v1.5.1 may add skip optimization from identity_fractured to identity_integrated.
     """
-    def __init__(self, *, loop_fuel_limit: Optional[int] = None):
+    def __init__(self, *, loop_fuel_limit: Optional[int] = None, environ: Optional[Mapping[str, str]] = None):
+        runtime_env = os.environ if environ is None else environ
         if loop_fuel_limit is None:
-            raw_limit = os.environ.get("SYNAPSE_FUEL_LIMIT", "20000000")
+            raw_limit = runtime_env.get("SYNAPSE_FUEL_LIMIT", "20000000")
             if not re.fullmatch(r"[0-9]+", raw_limit):
                 raise ValueError("SYNAPSE_FUEL_LIMIT must be a nonnegative integer")
             loop_fuel_limit = int(raw_limit)
@@ -820,7 +831,7 @@ class Interpreter:
         self.global_env = Environment()
         self.output_buffer = []
         self._llm_backend = None
-        self._llm_environment = {key: value for key, value in os.environ.items()
+        self._llm_environment = {key: value for key, value in runtime_env.items()
             if key.startswith("SYNAPSE_LLM_") or key in {"GEMINI_API_KEY", "GOOGLE_API_KEY"}}
         self.policies: Dict[str, List[Dict[str, Any]]] = {}
         self.claims: Dict[str, Dict[str, Any]] = {}
@@ -1848,7 +1859,9 @@ class Interpreter:
             return result
 
         if isinstance(node, ThoughtBlock):
-            steps = [self.evaluate(s, env) for s in node.steps]
+            self.forbid_model_call("thought")
+            steps = [self._interpolate_prompt(s.value, env) if isinstance(s, Literal) and isinstance(s.value, str)
+                     else self.evaluate(s, env) for s in node.steps]
             return self.llm_backend.thought_chain([str(s) for s in steps], node.aggregator)
 
         if isinstance(node, SuperposeBlock):
@@ -4481,14 +4494,18 @@ class Interpreter:
         except (ConsensusTicketResolutionError, ConsensusValidationError) as exc:
             raise RuntimeError(str(exc)) from exc
 
-    def execute_side_effect(self, name: str, args: List[Any]) -> Any:
+    def execute_side_effect(self, name: str, args: List[Any], *, live=None) -> Any:
+        if name == "run_syn" or live is not None:
+            self.forbid_subagent_side_effect(name)
+            if self.policy_guard_depth:
+                raise PolicyCompilationError(f"Policy guard cannot call {name}")
         self._forbid_consensus_vote_side_effect(name)
         self.forbid_integrate_i2_effect(name)
         if self.integrate_depth > 0:
             # A value drawn inside a transaction leaves the record when the transaction rolls back, and a replay
             # would then serve it a later draw: refused in either transaction path, as the contract says (K1).
             raise IntegrateIsolationViolation(f"{name} is forbidden inside integrate transaction")
-        return self.runtime.replay.execute_side_effect(name, args)
+        return self.runtime.replay.execute_side_effect(name, args, live=live)
 
     def peek_next_history_event(self) -> Optional[Dict[str, Any]]:
         return self.runtime.replay.peek_next_history_event()
@@ -6029,6 +6046,13 @@ class Interpreter:
                     if fn_def is not None:  # Only the lookup may fail; the method's own error is its error.
                         return self.call_function(fn_def, args, obj.env, agent=obj)
 
+                if member in {"tools_call", "tools_list"}:
+                    from .llm.mcp import json_value
+                    operation = getattr(obj, member)
+                    return self.execute_side_effect(
+                        "mcp." + member, [obj.name, *json_value(args)],
+                        live=lambda agent_name, *values: operation(*values),
+                    )
                 # Специальные методы
                 if member == "think":
                     return self._agent_think(obj, *args[:1])
@@ -6092,6 +6116,11 @@ class Interpreter:
         """
         while getattr(fn, "__name__", None) == "__call__" and callable(getattr(fn, "__self__", None)):
             fn = fn.__self__  # ``f.__call__`` is ``f``
+        numeric = NUMERIC_NAMES.get(id(fn))
+        if numeric is not None:
+            self._loop_fuel_remaining -= work_units(numeric, args)
+            if self._loop_fuel_remaining < 0:
+                raise FuelExhaustedError(self.loop_fuel_limit)
         recorded = self._side_effect_named(fn)
         if recorded is not None:
             return self.execute_side_effect(recorded, args)
@@ -6100,6 +6129,9 @@ class Interpreter:
             self._forbid_consensus_vote_side_effect("builtin")
             return self._apply_callbacks(callback, args, env)
         owner = getattr(fn, "__self__", None)
+        if isinstance(owner, Memory) and getattr(fn, "__func__", None) in (Memory.block_delete, Memory.block_write):
+            if self.policy_guard_depth:
+                raise PolicyCompilationError("Policy guard cannot change memory blocks")
         if isinstance(owner, AgentRuntime) and getattr(fn, "__func__", None) is AgentRuntime.think:
             self._forbid_consensus_vote_side_effect("AgentRuntime.think")
             return self._agent_think(owner, *args)

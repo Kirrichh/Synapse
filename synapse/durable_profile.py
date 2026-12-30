@@ -20,6 +20,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
+from .pure_operations import PURE_OPERATIONS
 from . import ast as synapse_ast
 from .memory_points import ACTION_FAILED, DURABLE_COGNITIVE_PROFILE
 from .runtime.dataflow import GraphViolation, analyse
@@ -29,6 +30,7 @@ COGNITIVE_ARTIFACT_SCHEMA = "1.1.0"
 #: Builtins a cognitive program may call directly. The memory builtins (``tool``,
 #: ``task_plan`` and the hypothesis protocol) exist only while a memory session is bound.
 PURE_BUILTINS = frozenset({
+    *PURE_OPERATIONS,
     "print", "len", "range", "time", "random", "uuid", "type", "str", "int", "float", "list", "dict",
     "abs", "sum", "max", "min", "sorted", "reversed", "enumerate", "zip", "any", "all", "admit",
 })
@@ -358,6 +360,11 @@ def _expression(node: Any, scope: _Scope) -> None:
 
 def _call(node: synapse_ast.CallExpr, scope: _Scope) -> None:
     callee = node.callee
+    # The parser lowers indexing to this data operation, not a host method lookup.
+    if isinstance(callee, synapse_ast.MemberAccess) and callee.member == "__getitem__" and len(node.args) == 1:
+        _expression(callee.obj, scope)
+        _expression(node.args[0], scope)
+        return
     if not isinstance(callee, synapse_ast.Variable):
         raise _fail("calls name a function directly")
     name = callee.name

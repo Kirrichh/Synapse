@@ -1,0 +1,33 @@
+// Rejected three-term programs must disappear from both inventories.
+// Other gains of the same operator remain distinct, including in questions.
+let lesson = test_lesson(2)
+let mode = "hybrid feature operations"
+let rejected = case_feedback(case_input(lesson.rows,mode,test_parents(),"c"),"c",false)
+let retry = case_input(lesson.rows+[[[2,1],1,6]],mode,rejected,"d")
+let out = transition(retry)
+assert out.action == "ABSTAIN" and out.review.reason == "REJECTED_SOLUTION", "failed binding repeated"
+assert out.review.observations[0].compatible and out.review.observations[0].applicable == 1, "missing exclusion"
+// Underconstrained input isolates the shared-prefix case. All signs and
+// gains tie. Compare exact counts with and without a single veto.
+let x = [0,-1,"raw",1]
+let y = [0,-1,"abs",1]
+let z = [0,0,"raw",1]
+let space = [x,y,z]
+let zero = [[0],[0],[0]]
+let base = signed_basis(space,zero)
+let before = inventory(base,[0],3,true)
+let pair = [[-2,x],[-2,y]]
+let triple = pair+[[-2,z]]
+let blocked = {"features":[triple]}
+let guided = case_basis(signed_basis(space,zero),blocked)
+let after = inventory(guided,[0],3,true)
+assert before.full and not after.full and after.size == before.size-1, "wrong global count"
+assert before.proposal == triple and after.proposal != triple and len(after.proposal) == 3, "vetoed expansion"
+let family = parameter_pool(guided,[0],[pair])
+assert family.size == 3 and family.proposal != triple, "sibling gains lost"
+for block in after.blocks {
+    for id in block[0] {
+        assert decode_terms(after,[id,block[1],block[2]]) != triple, "question contains rejected program"
+    }
+}
+print("family refusal passed")

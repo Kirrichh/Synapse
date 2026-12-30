@@ -1,0 +1,55 @@
+// Reuse the pre-existing three-term task without giving the learner its
+// parents, expression, verification labels or any future answers.
+let initial = test_lesson(2).rows
+let rows = [initial[0],initial[1],initial[2]]
+let mode = "generated feature examples"
+let memo = test_memory()
+let done = false
+let identified = false
+let checks = 0
+let questions = []
+for step in range(10) {
+    if not done {
+        let input = case_input(rows,mode,memo,"a")
+        let out = transition(input)
+        if out.review.reason == "NEED_EXPERIMENT" {
+            let q = out.review.observations[0]
+            assert out.action == "ABSTAIN" and out.candidate.diff_text == "", "question also proposed a patch"
+            assert not has(questions,[q.a,q.b]), "repeated probe"
+            questions = questions+[[q.a,q.b]]
+            if q.phase == "separate" {
+                assert q.coverage.survivors > 1 and q.first_value != q.second_value, "unnecessary probe"
+                assert q.design.measured == q.coverage.survivors and q.design.worst == 1, "incomplete partition"
+                identified = true
+            } else {
+                assert q.coverage.survivors == 1, "control leaked into search"
+                checks = checks+1
+            }
+            rows = rows+[[q.a,q.b,answer(q.a,q.b,2)]]
+        } else {
+            assert out.action == "RETAIN_LOCAL" and out.review.reason == "LOCAL_FEATURE_SYNTHESIS", "no direct solution"
+            assert len(out.review.list_stage.terms) == 3 and not has(out.review,"basis_keys"), "false provenance"
+            assert out.review.observations[0].coverage.survivors == 1, "unverified proposal"
+            memo = case_feedback(input,"a",true)
+            done = true
+        }
+    }
+}
+assert done and identified and checks == 1, "identification or validation missing"
+let traces = []
+for row in initial {
+    let path = []
+    let xs = []
+    for x in row[0] {
+        xs = xs+[x]
+        path = path+[answer(xs,row[1],2)]
+    }
+    traces = traces+[[row[0],row[1],path]]
+}
+let transfer = "verified feature operations"
+let cold = transition(case_input(traces,transfer,test_memory(),"b"))
+assert cold.action == "ABSTAIN" and cold.review.reason == "NO_VERIFIED_FEATURE", "invented teacher"
+let warm = transition(case_input(traces,transfer,memo,"b"))
+assert warm.action == "RETAIN_LOCAL" and warm.review.basis_keys == ["a"*64], "lost verified triple"
+assert warm.review.formula.value == memo.samples[0].list_stage.terms, "wrong operation"
+print(["independent synthesis and transfer",questions])

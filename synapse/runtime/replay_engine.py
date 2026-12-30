@@ -1,6 +1,24 @@
 from __future__ import annotations
 
+import hashlib
+import json
 from typing import Any, Callable, Dict, List, Optional, Tuple
+
+from ..program_state import detached
+
+TOOL_EFFECTS = frozenset({"mcp.tools_list", "mcp.tools_call"})
+BOUND_EFFECTS = TOOL_EFFECTS | {"run_syn"}
+
+
+def effect_arguments(name, args):
+    """Bind the effect to its inputs without copying source or tool arguments into the journal."""
+    if name not in BOUND_EFFECTS:
+        return args
+    if name == "run_syn":
+        from ..syn_action import validate_source
+        validate_source(*args)
+    encoded = json.dumps(args, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
+    return [{"sha256": hashlib.sha256(encoded).hexdigest()}]
 
 
 class ReplayIntegrityError(RuntimeError):
@@ -258,20 +276,28 @@ class ReplayEngine:
             )
         return self._consume(index)
 
-    def execute_side_effect(self, name: str, args: List[Any]) -> Any:
+    def execute_side_effect(self, name: str, args: List[Any], *, live=None) -> Any:
+        identity = effect_arguments(name, args)
         event = self.next_history_event("side_effect", name=name)
         if event is not None:
-            return event.get("result")
+            if name in BOUND_EFFECTS and event.get("args") != identity:
+                raise ReplayIntegrityError(f"side effect arguments changed: {name}")
+            if name == "run_syn" and "error" in event:
+                raise RuntimeError(event["error"])
+            return detached(event.get("result"))
 
-        if name not in self.builtins:
+        # Cache-only registries take precedence over even a host-supplied handler.
+        operation = self.builtins.get(name, live)
+        if operation is None:
             raise RuntimeError(f"Unknown side-effect builtin: '{name}'")
-        result = self.builtins[name](*args)
-        self.get_history().append({
-            "type": "side_effect",
-            "name": name,
-            "args": args,
-            "result": result,
-        })
+        record = {"type": "side_effect", "name": name, "args": identity}
+        try:
+            result = operation(*args)
+        except RuntimeError as exc:
+            if name == "run_syn":
+                self.get_history().append({**record, "error": str(exc)})
+            raise
+        self.get_history().append({**record, "result": detached(result)})
         return result
 
 

@@ -1,0 +1,34 @@
+let x = [0,-1,"raw",1]
+let y = [0,-1,"abs",1]
+let z = [0,0,"raw",1]
+let space = [x,y,z]
+let previous = [[1,x],[1,y]]
+let blocked = {"features":[previous]}
+let zero = [[0],[0],[0]]
+let original = signed_basis(space,zero)
+let basis = case_basis(signed_basis(space,zero),blocked)
+assert original.order == basis.order and basis.scores == original.scores, "refusal changed ranking"
+let full = inventory(basis,[0],3,false)
+assert full.size == inventory(original,[0],3,false).size-1, "wrong exclusion count"
+for block in full.blocks {
+    for index in block[0] {
+        assert decode_terms(full,[index,block[1],block[2]]) != previous, "rejected pair in question"
+    }
+}
+// Removing a triple with this suffix must keep every other coefficient.
+let triple = previous+[[1,z]]
+let restricted = case_basis(signed_basis(space,zero),{"features":[triple]})
+let surviving = inventory(restricted,[0],3,false)
+assert surviving.size == full.size, "wrong triple exclusion count"
+for block in surviving.blocks {
+    for index in block[0] {
+        assert decode_terms(surviving,[index,block[1],block[2]]) != triple, "triple returned"
+    }
+}
+let design = transpose([feature_row(space,[-2]),feature_row(space,[1]),feature_row(space,[2])])
+let complete = case_basis(signed_basis(space,design),blocked)
+assert witnesses(inventory(complete,[2,2,6],3,false)) == [[[1,x],[1,z]]], "lost distinct pair"
+assert inventory(complete,[0,2,4],3,false).size == 0, "vetoed pair returned"
+assert witnesses(inventory(complete,[0,3,8],3,false)) == [[[2,x],[1,z]]], "lost fallback"
+assert witnesses(inventory(complete,[-2,1,2],3,false)) == [[[1,x]]], "lost singleton"
+print("pair exclusion passed")

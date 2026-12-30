@@ -1,0 +1,293 @@
+// With no discriminating observation every signed program survives.
+// An output histogram of arity d is centered at d*radius. Appending a
+// feature shifts the previous histogram once per allowed coefficient.
+fn add_column(histogram,x,radius) {
+    if x == 0 { return [0]*radius + scale(histogram,4) + [0]*radius }
+    let left = [0]*(radius-x)
+    let right = [0]*(radius+x)
+    let single = vadd(left+histogram+right,right+histogram+left)
+    left = [0]*(radius-2*x)
+    right = [0]*(radius+2*x)
+    return vadd(single,vadd(left+histogram+right,right+histogram+left))
+}
+fn opening_cost(values,depth,size) {
+    let radius = 2*max(abs(min(values)),abs(max(values)))
+    let pad = [0]*radius
+    let one = [0]*(2*radius+1)
+    let two = [0]*(4*radius+1)
+    let three = [0]*(6*radius+1)
+    for x in values {
+        // Descending arity excludes repeated descriptors.
+        if depth == 3 { three = vadd(three,add_column(two,x,radius)) }
+        two = vadd(two,add_column(one,x,radius))
+        one = vadd(one,add_column([1],x,radius))
+    }
+    let histogram = vadd(pad+one+pad,two)
+    if depth == 3 { histogram = vadd(pad+histogram+pad,three) }
+    assert sum(histogram) == size, "opening count disagrees with inventory"
+    return [dot(histogram,histogram),max(histogram)]
+}
+
+fn probe_values(values) {
+    let v = [0]
+    for x in values { v = v + [-2*x,-x,x,2*x] }
+    return v
+}
+fn predictions(pool,values) {
+    let v = probe_values(values)
+    let result = []
+    let chunk = []
+    for block in pool.blocks {
+        let offset = v[block[1]] + v[block[2]]
+        for index in block[0] {
+            chunk = chunk + [v[index]+offset]
+            if len(chunk) == 64 { result = result + chunk chunk = [] }
+        }
+    }
+    return result + chunk
+}
+fn collisions(values) {
+    let cost = 0
+    let worst = 0
+    let n = 0
+    let last = 0
+    for value in sorted(values) {
+        if value != last { n = 0 last = value }
+        n = n+1
+        cost = cost+2*n-1
+        if n > worst { worst = n }
+    }
+    return [cost,worst]
+}
+// The second probe may depend on the first answer. A singleton leaf
+// needs no further observation. No future labels enter this calculation.
+fn continuation(group,table) {
+    let best = [len(group)*len(group),len(group),-1]
+    if len(group) > 1 {
+        for j in range(len(table)) {
+            let row = table[j]
+            let values = []
+            for i in group { values = values + [row[i]] }
+            let cost = collisions(values) + [j]
+            if cost < best { best = cost }
+            if best[1] == 1 { return best }
+        }
+    }
+    return best
+}
+fn lookahead(values,table,probes) {
+    let entries = []
+    for i in range(len(values)) { entries = entries + [[values[i],i]] }
+    let last = entries[0][0]
+    let group = []
+    let total = 0
+    let worst = 0
+    let branches = []
+    for entry in sorted(entries) {
+        if last != entry[0] and len(group) > 0 {
+            branches = branches + [[last,group]]
+            group = []
+        }
+        last = entry[0]
+        group = group + [entry[1]]
+    }
+    let forecast = []
+    for branch in branches + [[last,group]] {
+        let cost = continuation(branch[1],table)
+        total = total+cost[0]
+        worst = max(worst,cost[1])
+        let probe = []
+        if cost[2] >= 0 { probe = probes[cost[2]] }
+        forecast = forecast + [{"answer":branch[0],"remaining":len(branch[1]),"next":probe}]
+    }
+    return {"cost":[total,worst],"branches":forecast}
+}
+// An exact optimum can separate the pool even when the first two
+// witnesses agree on it. Choose a real counterexample for that probe.
+fn disagreement(pool,values,y) {
+    let v = probe_values(values)
+    for block in pool.blocks {
+        let offset = v[block[1]] + v[block[2]]
+        for index in block[0] {
+            if v[index]+offset != y { return decode_terms(pool,[index,block[1],block[2]]) }
+        }
+    }
+    assert false, "informative experiment lacks a witness"
+}
+// Re-rank affordable plans using conditional second actions. The network
+// proposes probes. Their value is measured on the same survivors as the
+// greedy baseline. Full and last-slot decisions retain the one-step score.
+fn hybrid_plan(table,probes,math,net,room) {
+    let greedy = math[0][2]
+    let result = {"index":greedy,"horizon":1,"trials":0,"continuations":0,"cost":[],"predictive":false,"loss":0,"baseline":0}
+    if room < 2 or math[0][1] == 1 { return result }
+    let order = []
+    for row in math {
+        let i = row[2]
+        order = order+[[0-net.scores[i],i]]
+    }
+    let first = []
+    let second = []
+    let n = len(table[0])
+    // All pairs for small inventories. Otherwise include the strongest
+    // mathematical alternatives even when the network is poorly calibrated.
+    if n <= 24 {
+        for row in math { first = first+[row[2]] second = second+[row[2]] }
+    } else {
+        for j in range(min(3,len(math))) {
+            first = first+[math[j][2]]
+            second = second+[math[j][2]]
+        }
+        let value = future_predictor(table,probes,net,math)
+        result.predictive = value.active
+        result.loss = value.loss
+        result.baseline = value.baseline
+        if value.active {
+            let priority = []
+            for row in math {
+                let i = row[2]
+                priority = priority+[[max(0,value.scores[i]),row[0],i]]
+            }
+            priority = sorted(priority)
+            for j in range(min(3,len(priority))) {
+                let i = priority[j][2]
+                if not has(first,i) { first = first+[i] }
+            }
+        }
+        if net.active {
+            let ranked = sorted(order)
+            for j in range(min(3,len(ranked))) {
+                let i = ranked[j][1]
+                if not has(second,i) { second = second+[i] }
+                if not has(first,i) { first = first+[i] }
+            }
+        }
+        if n <= 128 {
+            second = []
+            for row in math { second = second+[row[2]] }
+        }
+    }
+    let next_table = []
+    let next_probes = []
+    for j in second {
+        next_table = next_table+[table[j]]
+        next_probes = next_probes+[probes[j]]
+    }
+    let best = []
+    for i in first {
+        let future = lookahead(table[i],next_table,next_probes)
+        let now = collisions(table[i])
+        let rank = [now[1]]+future.cost+[now[0],i]
+        if len(best) == 0 or rank < best {
+            best = rank
+            result.index = i
+            result.cost = future.cost
+        }
+    }
+    result.horizon = 2
+    result.trials = len(first)
+    result.continuations = len(second)
+    return result
+}
+
+// For fixed-length traces this signed radix is injective. The difference
+// between two prefixes is bounded by 2 * 3 terms * 2 gains * peak.
+// Linearity lets predictions add encoded columns without losing a prefix.
+fn scan_code(trace,radix) {
+    let code = 0
+    for y in trace { code = code*radix+y }
+    return code
+}
+fn probe_columns(space,xs,scan) {
+    if not scan { return {"values":feature_row(space,xs),"radix":0} }
+    let traces = []
+    let peak = 1
+    for f in space {
+        let trace = feature_trace([[1,f]],xs,0,true)
+        traces = traces+[trace]
+        peak = max(peak,max(abs(min(trace)),abs(max(trace))))
+    }
+    let radix = 12*peak+1
+    let values = []
+    for trace in traces { values = values+[scan_code(trace,radix)] }
+    return {"values":values,"radix":radix}
+}
+// Keep the exact inventory even when the per-step question budget only
+// permits two witnesses. An estimate can never authorize submission.
+fn design_question(lesson,pool,first,second,history,coverage,room,learned,replay) {
+    if room < 1 { return lag_failure("EXAMPLE_LIMIT") }
+    let probes = signals()
+    let opening = pool.full and not lesson.scan
+    let work = pool.size*len(probes)
+    if not opening and work > 92160 {
+        let fallback = feature_separate(lesson.rows,first,second,lesson.scan)
+        if fallback.reason == "NEED_EXPERIMENT" {
+            let item0 = fallback.observations[0]
+            item0.coverage = coverage
+            item0.design = {"scope":"witnesses","reason":"QUESTION_BUDGET","measured":2,"fits":pool.size,"work":work,"limit":92160,"neural":false}
+        }
+        return fallback
+    }
+    let space = feature_space()
+    let scope = "survivors"
+    if lesson.scan { scope = "working_traces" }
+    if opening { scope = "grammar" }
+    let net = {"active":false,"scores":[0]*len(probes)}
+    let hybrid = has(learned,"pairs")
+    if hybrid {
+        scope = "global"
+        if not opening and room >= 2 and pool.size > 24 { net = parameter_predictor(learned.pairs,probes,replay) }
+    } else {
+        if lesson.strategy != "" { net = probe_network(history,probes) }
+    }
+    let table = []
+    let ranked = []
+    for i in range(len(probes)) {
+        let column = probe_columns(space,probes[i],lesson.scan)
+        let cost = []
+        if opening {
+            cost = opening_cost(column.values,3,pool.size)
+        } else {
+            let outputs = predictions(pool,column.values)
+            cost = collisions(outputs)
+            table = table+[outputs]
+        }
+        if cost[1] < pool.size {
+            ranked = ranked+[[cost[1],cost[0],0-net.scores[i],len(probes[i]),i]]
+        }
+    }
+    if len(ranked) == 0 { return lag_failure("UNSEPARATED_FEATURES") }
+    ranked = sorted(ranked)
+    let math = []
+    for rank in ranked { math = math+[[rank[1],rank[0],rank[4]]] }
+    let greedy = math[0][2]
+    let forecast = {"index":greedy,"horizon":1,"trials":0,"continuations":0,"cost":[],"predictive":false,"loss":0,"baseline":0}
+    if not opening and (hybrid or (lesson.strategy == "expanding" and pool.size <= 24)) {
+        forecast = hybrid_plan(table,probes,math,net,room)
+    }
+    let index = forecast.index
+    let xs = probes[index]
+    let x = feature_trace(first,xs,0,lesson.scan)
+    let y = feature_trace(second,xs,0,lesson.scan)
+    if x == y {
+        let column = probe_columns(space,xs,lesson.scan)
+        let code = x
+        if lesson.scan { code = scan_code(x,column.radix) }
+        second = disagreement(pool,column.values,code)
+        y = feature_trace(second,xs,0,lesson.scan)
+    }
+    assert x != y, "uninformative probe"
+    coverage.horizon = forecast.horizon
+    let design = {"scope":scope,"measured":pool.size,"greedy":probes[greedy],"evaluated":len(probes),"neural":net.active,"replayed":len(replay),"forecast":forecast}
+    if net.active { design.score = net.scores[index] }
+    if forecast.horizon == 2 {
+        design.future_sum_squares = forecast.cost[0]
+        design.future_worst = forecast.cost[1]
+    }
+    if has(net,"loss") { design.loss = net.loss design.baseline = net.baseline }
+    for row in math {
+        if row[2] == index { design.sum_squares = row[0] design.worst = row[1] }
+    }
+    assert design.worst == ranked[0][0], "non-minimax question"
+    return feature_question(lesson.rows,{"kind":"feature_experiment","phase":"separate","a":xs,"b":0,"first":first,"first_value":x,"second":second,"second_value":y,"design":design,"coverage":coverage})
+}

@@ -1,0 +1,150 @@
+// The inventory owns the decision. A teacher, a local family or a neural
+// proposal may supply a witness and evidence, never a uniqueness test.
+fn investigate(lesson,memo,target) {
+    if not has(lesson,"blocked") { lesson.blocked = {"features":[],"signatures":[],"hit":false} }
+    let problem = feature_problem(lesson)
+    if problem.reason != "" { return lag_failure(problem.reason) }
+    let room = 19-len(problem.rows)
+    if lesson.strategy != "" { room = room-1 }
+    if room < 0 { return lag_failure("EXAMPLE_LIMIT") }
+    let basis = problem.basis
+    let history = teachers(memo,target)
+    let parents = []
+    let matches = []
+    let family = {"count":0,"first":[]}
+    let guide = {}
+    let learned = {}
+    let replay = []
+    let restriction = ""
+    let flexible = lesson.strategy == "adaptive" or lesson.strategy == "expanding"
+    let expand = lesson.strategy == "expanding"
+    let composed = flexible or lesson.strategy == "composed"
+    if lesson.scan {
+        matches = verified_features(memo,target,problem.rows,lesson.blocked)
+        family.count = len(matches)
+        if len(matches) > 0 { family.first = matches[0].terms }
+    } else {
+        if lesson.strategy == "hybrid" {
+            learned = induce_parameter(history,basis,problem.labels,problem.space)
+            restriction = learned.reason
+            if restriction == "" {
+                parents = learned.parents
+                replay = hybrid_replay(memo,target,parents)
+                if learned.family.size > 1 {
+                    let programs = [parents[0].list_stage.terms,parents[1].list_stage.terms]+replay
+                    basis = guide_operations(basis,programs,problem.labels)
+                    learned.family = parameter_pool(basis,problem.labels,learned.pairs)
+                }
+                family.count = learned.family.size
+                family.first = learned.family.proposal
+            }
+        } else {
+            if composed {
+                parents = anchors(history)
+                if len(parents) == 0 { restriction = "NO_SHARED_ABSTRACTION" } else {
+                    let programs = []
+                    if flexible {
+                        programs = operation_programs(memo,target,parents,history)
+                        basis = guide_operations(basis,programs,problem.labels)
+                    }
+                    family = local_family(basis,problem.labels,parents,flexible)
+                    guide = family.guide
+                    guide.training_programs = len(programs)
+                    if family.count == 0 and not expand { restriction = "NO_COMPOSITION_FIT" }
+                }
+            }
+        }
+    }
+    let pool = inventory(basis,problem.labels,3,expand and family.count == 0 and len(parents) > 0)
+    if pool.size == 0 {
+        if lesson.blocked.hit and lesson.scan { return lag_failure("REJECTED_SOLUTION") }
+        if restriction != "" { return lag_failure(restriction) }
+        if lesson.scan { return lag_failure("NO_VERIFIED_FEATURE") }
+        if lesson.strategy == "" { return lag_failure("NO_FEATURE_FIT") }
+        return lag_failure("NO_GLOBAL_FIT")
+    }
+    if not lesson.scan and not composed and lesson.strategy != "hybrid" { family.count = pool.size }
+    let coverage = {"survivors":pool.size,"local":family.count,"outside":pool.size-family.count,"horizon":0}
+    assert coverage.outside >= 0, "library outside inventory"
+    let choices = witnesses(pool)
+    let first = choices[0]
+    if len(family.first) > 0 { first = family.first }
+    if len(pool.proposal) > 0 { first = pool.proposal }
+    let rival = choices[0]
+    if pool.size > 1 and first == rival { rival = choices[1] }
+    if len(matches) > 1 { rival = matches[1].terms }
+    if flexible and len(parents) > 0 {
+        let inherited = family.count
+        if family.count > 0 and pool.size > family.count {
+            let scope = inherited_scope(pool,family.plans)
+            inherited = scope.count
+            if len(scope.rival) > 0 { rival = scope.rival }
+        }
+        assert inherited >= family.count and inherited <= pool.size, "invalid inherited coverage"
+        guide.inherited = inherited
+        guide.beyond = pool.size-inherited
+        guide.proposal = first
+    }
+    if pool.size > 1 {
+        let question = design_question(lesson,pool,first,rival,history,coverage,room,learned,replay)
+        if question.reason == "NEED_EXPERIMENT" {
+            let obs = question.observations[0]
+            if len(guide) > 0 { obs.synthesis = guide }
+            if has(learned,"shape") { obs.shape = learned.shape }
+        }
+        return question
+    }
+    assert first == choices[0] and not has(lesson.blocked.features,first), "invalid unique proposal"
+    assert feature_consistent(first,problem.rows,lesson.scan), "inventory disagreement"
+    if lesson.scan {
+        if len(matches) != 1 { return lag_failure("NO_VERIFIED_FEATURE") }
+        assert matches[0].terms == first, "verified transfer outside unique inventory"
+        return finish_feature(lesson,first,matches[0],coverage,guide)
+    }
+    // Explicit research modes have a separate provenance contract.
+    // A direct inference must never masquerade as a verified composition.
+    if restriction != "" { return lag_failure(restriction) }
+    if len(parents) == 0 { return finish_feature(lesson,first,{},coverage,guide) }
+    if len(first) != 3 { return lag_failure("SIMPLER_FEATURE") }
+    let checked = validate_controls(lesson,first,true)
+    if checked.reason != "" {
+        if checked.reason == "NEED_EXPERIMENT" {
+            let pending = checked.observations[0]
+            pending.coverage = coverage
+            if len(guide) > 0 { pending.synthesis = guide }
+        }
+        return checked
+    }
+    let refs = [parents[0].source,parents[1].source]
+    let obs = {"kind":"feature_synthesis","terms":first,"evidence_refs":refs,"coverage":coverage}
+    let version = "list.composition/v4"
+    let reason = "LOCAL_HYBRID_SYNTHESIS"
+    if lesson.strategy == "hybrid" {
+        obs.shape = learned.shape
+    } else {
+        if len(guide) > 0 { obs.synthesis = guide }
+        version = family_version(first,parents[0].list_stage.terms,parents[1].list_stage.terms)
+        reason = "LOCAL_FEATURE_COMPOSITION"
+        if version == "list.composition/v3" {
+            assert expand and family.count == 0, "unauthorized expansion"
+            reason = "LOCAL_EXPANDED_COMPOSITION"
+        }
+    }
+    let composition = {"schema":version,"terms":first,"parents":refs}
+    return {"reason":reason,"observations":[obs],"features":first,"keys":[parents[0].task,parents[1].task],"composition":composition}
+}
+// Private experience only. No pending or failed episode may train the
+// forecast. Reconstruct the examples so that erasure needs no cache purge.
+fn hybrid_replay(memo,target,parents) {
+    let history = []
+    let refs = [parents[0].source,parents[1].source]
+    for s in memo.samples {
+        if has(s,"composition") {
+            if s.composition.schema == "list.composition/v4" and s.composition.parents == refs and reusable_composition(s,memo,target) and not has(history,s.composition.terms) {
+                history = history+[s.composition.terms]
+                if len(history) == 8 { return history }
+            }
+        }
+    }
+    return history
+}

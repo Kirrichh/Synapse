@@ -1,0 +1,127 @@
+fn ends_with(text, suffix) {
+    if len(text) < len(suffix) { return false }
+    return substring(text,len(text) - len(suffix)) == suffix
+}
+fn check_procedures(procedures, mode) {
+    assert type(procedures) == "list" and len(procedures) <= 8, "procedure budget"
+    let identities = []
+    for procedure in procedures {
+        assert type(procedure) == "dict" and len(procedure) == 7, "procedure contract shape"
+        assert (mode == "BROKER" and procedure.operation == "require_replacement") or (mode == "LOCAL" and procedure.operation == "replace_unique"), "unknown procedure operation"
+        assert type(procedure.id) == "str" and len(procedure.id) > 0 and len(procedure.id) <= 64 and procedure.id != "public", "procedure id"
+        assert not has(identities,procedure.id), "duplicate procedure"
+        identities = identities + [procedure.id]
+        valid_hash(procedure.signature)
+        assert type(procedure.task_terms) == "list" and len(procedure.task_terms) > 0 and len(procedure.task_terms) <= 8, "procedure task terms"
+        let distinct = []
+        for term in procedure.task_terms {
+            assert terms(term) == [term] and not has(distinct,term), "procedure normalized task term"
+            distinct = distinct + [term]
+        }
+        assert type(procedure.path_suffix) == "str" and len(procedure.path_suffix) > 0 and len(procedure.path_suffix) <= 64, "procedure path suffix"
+        assert type(procedure.old) == "str" and len(procedure.old) > 0 and len(procedure.old) <= 1024, "procedure old text"
+        assert type(procedure.memory_key) == "str" and len(procedure.memory_key) > 0 and len(procedure.memory_key) <= 128, "procedure memory key"
+    }
+}
+fn public_review() {
+    return {"procedure":"public","contract":"","fact_key":"","fact_id":"","score":0,"support":1,"exploration":false,"reason":"PUBLIC_FALLBACK","action":"SUBMIT","observations":[]}
+}
+fn weighted_choice(memo, procedure, fact, vector) {
+    let candidate = {"procedure":procedure.id,"contract":procedure.signature,"fact_key":fact.key,"fact_id":fact.id,"score":0,"support":0,"exploration":false,"reason":"LEARNED_MEMORY_REVIEW","action":"SUBMIT","observations":[]}
+    for row in memo.policy_weights {
+        if row.contract == procedure.signature and row.fact_key == fact.key and row.fact_id == fact.id {
+            candidate.score = score(row.weights,vector)
+            candidate.support = row.support
+        }
+    }
+    return candidate
+}
+fn rank_choices(memo, candidates, explore_every) {
+    let chosen = public_review()
+    let explore = false
+    if explore_every > 0 { explore = memo.round % explore_every == 0 }
+    for candidate in candidates {
+        if explore {
+            if chosen.procedure == "public" or candidate.support < chosen.support or (candidate.support == chosen.support and candidate.procedure < chosen.procedure) { chosen = candidate }
+        } else {
+            // Transfer is bounded by the procedure and current fact identity.
+            // Normalize scores with integers and deterministic tie breaking.
+            if candidate.support > 0 and candidate.score > 0 {
+                if candidate.score * chosen.support > chosen.score * candidate.support or (candidate.score * chosen.support == chosen.score * candidate.support and candidate.procedure < chosen.procedure) { chosen = candidate }
+            }
+        }
+    }
+    if explore and chosen.procedure != "public" {
+        chosen.exploration = true
+        chosen.reason = "EXPLORATORY_MEMORY_REVIEW"
+    }
+    return chosen
+}
+// A typed review may compare two single binary expressions. Preserve Python
+// token boundaries and reject calls, extra statements and hidden newlines.
+fn integer_expression(text) {
+    if len(text) > 128 { return "" }
+    for c in text {
+        if not ((c >= "a" and c <= "z") or c == " " or c == "+" or c == "*") { return "" }
+    }
+    for op in ["+","*"] {
+        let parts = split(text,op)
+        if len(parts) == 2 {
+            let left = strip(parts[0])
+            let right = strip(parts[1])
+            if not has(["a","b"],left) or not has(["a","b"],right) { return "" }
+            if left > right { return right + op + left }
+            return left + op + right
+        }
+    }
+    return ""
+}
+fn review_match(edit, expected, wrapped, integers) {
+    let replacement = edit.new
+    if wrapped {
+        if not starts_with(replacement,"return ") { return false }
+        replacement = substring(replacement,7)
+    }
+    if replacement == expected { return true }
+    if not integers { return false }
+    let canonical = integer_expression(expected)
+    return canonical != "" and canonical == integer_expression(replacement)
+}
+fn select_review(memo, event, vector, procedures, explore_every) {
+    let chosen = public_review()
+    if len(event.proposal.alternatives) != 1 { return chosen }
+    let alternative = item(event.proposal.alternatives,0)
+    if len(alternative.edits) != 1 { return chosen }
+    let edit = item(alternative.edits,0)
+    let task_terms = terms(event.public_task)
+    let description = lower_text(event.public_task)
+    let integers = ends_with(edit.path,".py") and ends_with(description," of two python integers a and b.")
+    let candidates = []
+    let observations = []
+    for procedure in procedures {
+        let wrapped = edit.old == "return " + procedure.old and ends_with(edit.path,".py")
+        if overlap(procedure.task_terms,task_terms) == len(procedure.task_terms) and ends_with(edit.path,procedure.path_suffix) and (edit.old == procedure.old or wrapped) {
+            let recalled = recall(memo,{"key":procedure.memory_key,"text":"","as_of":0,"limit":1})
+            observations = observations + [{"procedure":procedure.id,"status":recalled.status,"key":procedure.memory_key}]
+            // Unresolved contradictory or compacted local evidence requires a
+            // fresh operator observation. A trace is never a substitute fact.
+            if recalled.status == "CONFLICT" or recalled.status == "REMINDER" {
+                chosen.action = "ABSTAIN"
+                chosen.reason = "MEMORY_CONFLICT"
+                if recalled.status == "REMINDER" { chosen.reason = "MEMORY_RECHECK_REQUIRED" }
+                chosen.observations = observations
+                return chosen
+            }
+            if recalled.status == "FOUND" {
+                let fact = item(recalled.records,0)
+                let candidate = weighted_choice(memo,procedure,fact,vector)
+                if not review_match(edit,fact.value,wrapped,integers) { candidate.action = "CALL_MODEL" }
+                candidates = candidates + [candidate]
+            }
+        }
+    }
+    chosen = rank_choices(memo,candidates,explore_every)
+    chosen.observations = observations
+    if chosen.action == "CALL_MODEL" { chosen.reason = "MEMORY_MISMATCH" }
+    return chosen
+}

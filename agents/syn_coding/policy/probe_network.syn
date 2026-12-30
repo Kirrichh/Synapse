@@ -1,0 +1,242 @@
+// Each verified program supplies two opposite hidden ReLU units.
+// Learn integer output weights by predicting whether the program
+// responds on a probe. Rebuild from live observations on every turn.
+fn probe_network(rows,probes) {
+    let hidden = []
+    let seen = []
+    for s in rows {
+        if not has(seen,s.list_stage.terms) and len(hidden) < 8 {
+            let response = []
+            for xs in probes {
+                let y = feature_trace(s.list_stage.terms,xs,0,false)
+                response = response + [max(0,y)+max(0,-y)]
+            }
+            hidden = hidden + [response]
+            seen = seen + [s.list_stage.terms]
+        }
+    }
+    let scores = []
+    for xs in probes { scores = scores + [0] }
+    if len(hidden) < 2 { return {"active":false,"scores":scores} }
+    let weights = []
+    for unit in hidden { weights = weights + [0] }
+    let data = transpose(hidden)
+    for epoch in range(3) {
+        for x in data {
+            let positive = 0
+            for y in x { if y > 0 { positive = positive+1 } }
+            let error = positive*64 - dot(weights,x)
+            if error != 0 {
+                let step = 1
+                if error < 0 { step = -1 }
+                weights = vadd(weights,scale(x,step))
+            }
+        }
+    }
+    scores = []
+    for x in data { scores = scores + [dot(weights,x)] }
+    return {"active":true,"scores":scores,"capacity":64*len(hidden)}
+}
+
+// Score joint (descriptor, coefficient) actions. Only working columns and
+// live programs enter this model. A score has no standing as evidence.
+// Quantize 8 * dot(v,y) / (||v||^2 + ||y||^2) toward zero. The
+// four thresholds preserve sign and scale without float rounding.
+fn scaled_alignment(projection,total) {
+    if total == 0 { return 0 }
+    let magnitude = 8*abs(projection)
+    let level = 0
+    for step in [1,2,3,4] {
+        if magnitude >= step*total { level = step }
+    }
+    if projection < 0 { return -level }
+    return level
+}
+fn operation_input(action,vector,target) {
+    let f = action[1]
+    let k = action[0]
+    let projection = dot(vector,target)
+    let squared_norm = dot(vector,vector)
+    // Quantized alignment and residual improvement, without division.
+    let direction = scaled_alignment(projection,squared_norm+dot(target,target))
+    let shape = [1,int(f[0] == 3),int(f[0] == 4),int(f[1] >= 0),int(f[0] == f[1])]
+    let transform = [int(f[2] == "abs"),int(f[2] == "neg"),int(f[3] > 1)]
+    let parameter = [int(k > 0),int(abs(k) == 2)]
+    let alignment = [direction,int(2*projection > squared_norm),int(squared_norm > 0 and 4*abs(squared_norm-projection) <= squared_norm),int(vector == target)]
+    return shape + transform + parameter + alignment
+}
+fn operation_hidden(net,x) {
+    let result = []
+    for row in net.hidden { result = result + [max(0,dot(row,x))] }
+    return result
+}
+fn rank_update(net,positive,negative) {
+    let good = operation_hidden(net,positive)
+    let bad = operation_hidden(net,negative)
+    let delta = vsub(good,bad)
+    if dot(net.output,delta) >= 8 { return net }
+    // Clipped integer subgradient of a pairwise hinge loss. Both layers
+    // use the old activations and output weights for the same update.
+    let next = []
+    for i in range(len(net.hidden)) {
+        let w = net.hidden[i]
+        let step = max(-1,min(1,net.output[i]))
+        if good[i] > 0 { w = vadd(w,scale(positive,step)) }
+        if bad[i] > 0 { w = vsub(w,scale(negative,step)) }
+        next = next + [clip(w,-12,12)]
+    }
+    net.hidden = next
+    net.output = clip(vadd(net.output,clip(delta,-1,1)),-12,12)
+    return net
+}
+fn operation_pairs(basis,programs) {
+    let pairs = []
+    for terms in programs {
+        // Re-evaluate the teacher on this design. Its label never comes
+        // from the current target, validation responses or a verifier.
+        let target = [0]*len(basis.vectors[1])
+        let ids = []
+        for term in terms {
+            let id = action_id(basis,term)
+            target = vadd(target,basis.vectors[id])
+            ids = ids + [id]
+        }
+        for id in ids {
+            let positive = operation_input(basis.atoms[id],basis.vectors[id],target)
+            // Mask the selected term as a second lesson. After subtracting
+            // all known siblings, the remaining label is its own vector.
+            let actual = basis.vectors[id]
+            let masked = operation_input(basis.atoms[id],actual,actual)
+            let start = basis.starts[id]
+            // Contrast the demonstrated term with other gains of the
+            // same descriptor and other descriptors at the same gain.
+            let alternatives = range(start,start+4)
+            let other = []
+            for offset in [1,9,17] {
+                other = other + [1+(id-1+4*offset)%(len(basis.atoms)-1)]
+            }
+            for j in alternatives+other {
+                if not has(ids,j) {
+                    let negative = operation_input(basis.atoms[j],basis.vectors[j],target)
+                    let distractor = operation_input(basis.atoms[j],basis.vectors[j],actual)
+                    if positive != negative { pairs = pairs + [[positive,negative]] }
+                    if masked != distractor { pairs = pairs + [[masked,distractor]] }
+                }
+            }
+        }
+    }
+    return pairs
+}
+fn operation_network(basis,programs) {
+    // Deterministic initialization. Four units initially gate on agreement,
+    // direction, sign and scale. The ranking updates train every input.
+    let hidden = [[1,0,0,0,0,0,0,0,0,0,0,1,1,0]]
+    hidden = hidden + [[0,0,0,0,0,0,0,0,0,0,1,0,0,1]]
+    hidden = hidden + [[0,0,0,0,0,0,0,0,1,0,0,0,0,0]]
+    hidden = hidden + [[0,0,0,0,0,0,0,0,0,1,0,0,0,0]]
+    let net = {"output":[1,1,1,-1],"hidden":hidden}
+    let pairs = operation_pairs(basis,programs)
+    for epoch in range(2) {
+        for pair in pairs { net = rank_update(net,pair[0],pair[1]) }
+    }
+    return net
+}
+
+// The readout is fitted to simulation costs, never to held-out answers.
+// Keep every third signal for a comparison against the training mean.
+fn probe_readout(inputs,targets) {
+    let total = 0
+    let count = 0
+    let train = []
+    let labels = []
+    for i in range(len(inputs)) {
+        if i%3 != 2 {
+            total = total+targets[i]
+            count = count+1
+            train = train+[inputs[i]]
+            labels = labels+[targets[i]]
+        }
+    }
+    // Fit a ridge readout. Identity rows also handle collinear activations.
+    let width = len(inputs[0])
+    for i in range(width) {
+        train = train + [[0]*i+[1]+[0]*(width-i-1)]
+        labels = labels + [0]
+    }
+    let weights = []
+    for ratio in least_squares(train,labels) {
+        weights = weights + [int(256*ratio[0]/ratio[1])]
+    }
+    let loss = 0
+    let baseline = 0
+    let scores = []
+    for i in range(len(inputs)) {
+        let prediction = dot(weights,inputs[i])
+        scores = scores + [prediction]
+        if i%3 == 2 {
+            loss = loss + abs(prediction-256*targets[i])*count
+            baseline = baseline + 256*abs(total-targets[i]*count)
+        }
+    }
+    if loss >= baseline { scores = [0]*len(inputs) }
+    return {"active":loss < baseline,"loss":loss,"baseline":baseline,"scores":scores}
+}
+
+// Fixed opposite ReLU channels on the induced operations. Re-evaluate
+// confirmed compositions from this family on every probe after feedback.
+// The output predicts how many ordered pairs an observation separates.
+fn parameter_predictor(pairs,probes,replay) {
+    let inputs = []
+    let targets = []
+    for xs in probes {
+        let responses = []
+        let positive = []
+        let negative = []
+        for pair in pairs+replay {
+            let y = feature_trace(pair,xs,0,false)
+            responses = responses + [y]
+            positive = positive + [max(0,y)]
+            negative = negative + [max(0,-y)]
+        }
+        let x = [1,sum(clip(positive,0,1)),sum(clip(negative,0,1)),sum(positive)+sum(negative),max(responses),-min(responses)]
+        inputs = inputs+[x]
+        targets = targets+[len(responses)*len(responses)-collisions(responses)[0]]
+    }
+    return probe_readout(inputs,targets)
+}
+
+// Estimate residual ambiguity after a second, answer-dependent probe.
+// Supervise on small deterministic subproblems of the current inventory.
+// Scoring a full continuation for every possible first probe is expensive.
+// The learned shortlist always competes against the mathematical shortlist.
+fn future_predictor(table,probes,prior,math) {
+    let n = len(table[0])
+    let width = min(n,64)
+    let sample = []
+    for row in table {
+        let ys = []
+        for i in range(width) { ys = ys+[row[int((2*i+1)*n/(2*width))]] }
+        sample = sample+[ys]
+    }
+    let follow = []
+    let names = []
+    for j in range(min(3,len(math))) {
+        let index = math[j][2]
+        follow = follow+[sample[index]]
+        names = names+[probes[index]]
+    }
+    let targets = []
+    let inputs = []
+    for i in range(len(table)) {
+        let ys = sample[i]
+        let now = collisions(ys)
+        let cost = lookahead(ys,follow,names).cost
+        // Hinge units distinguish broad splits from near-singletons.
+        let excess = now[0]-width
+        let peak = now[1]-1
+        let response = int(prior.scores[i]/256)
+        inputs = inputs+[[1,excess,peak,max(0,excess-width),max(0,peak-4),max(0,response)]]
+        targets = targets+[cost[0]-width]
+    }
+    return probe_readout(inputs,targets)
+}

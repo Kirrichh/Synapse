@@ -1,0 +1,376 @@
+// Parse a bounded class of first-order recurrences; source text is only data.
+// Keep ordered tokens, since lexical overlap cannot distinguish index or role.
+fn recurrence_tokens(text, math) {
+    let result = []
+    let word = ""
+    for c in lower_text(text) + " " {
+        let alnum = (c >= "a" and c <= "z") or (c >= "0" and c <= "9")
+        if alnum or (not math and c == "_") { word = word + c } else {
+            if len(word) > 0 { result = result + [word]
+                word = "" }
+            if math and has(["_","=","-","+","*",";",".","^","/","(",")"],c) {
+                result = result + [c]
+            }
+        }
+    }
+    return result
+}
+fn recurrence_at(words, phrase, at) {
+    if at + len(phrase) > len(words) { return false }
+    let i = at
+    for word in phrase {
+        if item(words,i) != word { return false }
+        i = i + 1
+    }
+    return true
+}
+fn recurrence_letter(word) {
+    return len(word) == 1 and word >= "a" and word <= "z"
+}
+// Admit one complete task and at most one result transformation. Free text
+// after a recognized prefix is not proof that the rest is descriptive.
+fn recurrence_scale(tail) {
+    if tail == "" { return 1 }
+    if not starts_with(tail," ") { return 0 }
+    let clause = substring(tail,1)
+    for noun in ["the result","the output","the value"] {
+        if clause == "double " + noun or clause == "multiply " + noun + " by two" { return 2 }
+        if clause == "triple " + noun or clause == "multiply " + noun + " by three" { return 3 }
+        if clause == "negate " + noun { return -1 }
+    }
+    // Closed purpose and provenance clauses carry no mathematical obligations.
+    for prefix in ["for ","used for ","this module is used for "] {
+        if starts_with(clause,prefix) {
+            let topic = substring(clause,len(prefix))
+            if has(["forecasting","reporting","the quarterly report","the annual report","the monthly report"],topic) { return 1 }
+        }
+    }
+    for subject in ["this module","this independent module","this function"] {
+        if clause == subject + " is used by a different caller" { return 1 }
+    }
+    return 0
+}
+fn recurrence_task(statement, path) {
+    let absent = {"ok":false}
+    if len(statement) > 512 { return absent }
+    let text = lower_text(statement)
+    if ends_with(text,".") or ends_with(text,"!") {
+        text = substring(text,0,len(text)-1)
+    }
+    // Normalize only full, domain-qualified power requests.
+    let localized = "в " + path + " реализуй "
+    if starts_with(text,localized) {
+        let rest = substring(text,len(localized))
+        let symbol = split(rest,",")[0]
+        if rest != symbol + ", вычисляющую a в степени b для неотрицательных целых a и b" { return absent }
+        text = "implement " + symbol + " in " + path + " to return a to the power b for nonnegative integers a and b"
+    }
+    let front = "in " + path + ", implement "
+    if starts_with(text,front) {
+        let rest = substring(text,len(front))
+        let symbol = split(rest," ")[0]
+        text = "implement " + symbol + " in " + path + substring(rest,len(symbol))
+    }
+    let words = split(text," ")
+    if len(words) < 5 or words[0] != "implement" { return absent }
+    let name = words[1]
+    if len(name) < 3 or len(name) > 64 { return absent }
+    if not recurrence_letter(name[0]) { return absent }
+    for c in name {
+        if not (recurrence_letter(c) or (c >= "0" and c <= "9") or c == "_") { return absent }
+    }
+    let prefix = "implement " + name + " in " + path + " to "
+    if not starts_with(text,prefix) { return absent }
+    text = substring(text,len(prefix))
+    for verb in ["return ","calculate ","compute "] {
+        for power in ["a to the power b","the b-th power of a","a raised to the power b"] {
+            if text == verb + power + " for nonnegative integers a and b" {
+                return {"ok":true,"name":name,"seed":1,"update":"multiply","index":0,"scale":1}
+            }
+        }
+    }
+    if not starts_with(text,"return term b") { return absent }
+    text = substring(text,len("return term b"))
+    let index = -1
+    for base in ["zero","one","0","1"] {
+        for suffix in ["-indexed","-based"] {
+            let marked = " (" + base + suffix + ")"
+            if starts_with(text,marked) {
+                if index != -1 { return absent }
+                text = substring(text,len(marked))
+                index = 0
+                if base == "one" or base == "1" { index = 1 }
+            }
+        }
+    }
+    for initial in ["first term","initial value"] {
+        let head = " of the sequence with " + initial + " "
+        if starts_with(text,head) {
+            for seed in [0,1] {
+                for role in ["common ratio","common difference","parameter"] {
+                    let clause = head + str(seed) + " and " + role + " a, for nonnegative integers a and b"
+                    if starts_with(text,clause) {
+                        let tail = substring(text,len(clause))
+                        if starts_with(tail,". require b >= 1") {
+                            if index == 0 { return absent }
+                            index = 1
+                            tail = substring(tail,len(". require b >= 1"))
+                        }
+                        if tail != "" {
+                            if not starts_with(tail,". ") { return absent }
+                            tail = substring(tail,1)
+                        }
+                        let scale = recurrence_scale(tail)
+                        if scale == 0 { return absent }
+                        let op = ""
+                        if role == "common ratio" { op = "multiply" }
+                        if role == "common difference" { op = "add" }
+                        return {"ok":true,"name":name,"seed":seed,"update":op,"index":index,"scale":scale}
+                    }
+                }
+            }
+        }
+    }
+    return absent
+}
+fn recurrence_equation(line) {
+    // Refuse unknown glyphs instead of erasing a meaningful operator.
+    for c in line {
+        let alnum = (c >= "a" and c <= "z") or (c >= "0" and c <= "9")
+        if not alnum and not has(["#"," ","_","{","}","=","-","+","*",";","." ,"\"],c) { return {} }
+    }
+    let words = recurrence_tokens(line,true)
+    let absent = {}
+    if len(words) < 17 or len(words) > 19 { return absent }
+    let series = item(words,0)
+    let index = item(words,2)
+    if not recurrence_letter(series) or not recurrence_letter(index) or series == index { return absent }
+    if not recurrence_at(words,[series,"_",index,"=",series,"_",index,"-","1"],0) { return absent }
+    let op = item(words,9)
+    let update = ""
+    if op == "cdot" or op == "times" or op == "*" { update = "multiply" }
+    if op == "+" { update = "add" }
+    let parameter = item(words,10)
+    if update == "" or not recurrence_letter(parameter) or parameter == series or parameter == index { return absent }
+    if not recurrence_at(words,[";",series,"_"],11) or item(words,15) != "=" { return absent }
+    let initial_index = item(words,14)
+    if initial_index != "0" and initial_index != "1" { return absent }
+    let base_value = item(words,16)
+    if not recurrence_letter(base_value) and not has(["0","1"],base_value) { return absent }
+    if base_value == parameter or base_value == index { return absent }
+    if len(words) == 18 {
+        if item(words,17) != "." { return absent }
+    }
+    if len(words) == 19 and not recurrence_at(words,["text","."],17) { return absent }
+    let compact = ""
+    for c in line { if c != " " { compact = compact + c } }
+    let operator = op
+    if op == "cdot" or op == "times" { operator = "\" + op }
+    let exact = "#" + series + "_" + index + "=" + series + "_{" + index + "-1}" + operator + parameter + ";" + series + "_" + initial_index + "=" + base_value
+    if compact != exact and compact != exact + "." and compact != exact + "\text{.}" { return absent }
+    let seed = -1
+    if base_value == "0" { seed = 0 }
+    if base_value == "1" { seed = 1 }
+    return {"update":update,"index":int(initial_index),"seed":seed}
+}
+fn recurrence_sentence(line) {
+    let sentence = strip(lower_text(line))
+    if starts_with(sentence,"# ") { sentence = substring(sentence,2) }
+    if contains(sentence,"#") { return {} }
+    for base in ["one","zero","1","0"] {
+        if sentence == "use " + base + "-based indexing" or sentence == "use " + base + "-indexed terms" {
+            if base == "one" or base == "1" { return {"index":1} }
+            return {"index":0}
+        }
+    }
+    for c in sentence {
+        if not ((c >= "a" and c <= "z") or c == "0" or c == "1" or c == " " or c == "#") { return {} }
+    }
+    let words = recurrence_tokens(sentence,false)
+    let text = ""
+    for word in words { text = text + word + " " }
+    // Match complete positive clauses, not the occurrence of a keyword.
+    let update = ""
+    for prefix in ["each next term ","each subsequent term ","the next term "] {
+        if text == prefix + "equals the previous term multiplied by the common ratio " or text == prefix + "is obtained by multiplying the preceding term by the common ratio " { update = "multiply" }
+        if text == prefix + "equals the previous term plus the common difference " or text == prefix + "is obtained by adding the common difference to the preceding term " { update = "add" }
+    }
+    if update != "" { return {"update":update} }
+    for prefix in ["the first term has index ","the initial term has index ","the sequence starts at index "] {
+        if text == prefix + "zero " or text == prefix + "0 " { return {"index":0} }
+        if text == prefix + "one " or text == prefix + "1 " { return {"index":1} }
+    }
+    return {}
+}
+// The supported module consists of comment lines and one exact stub.
+// Any other Python syntax (including triple-quoted strings) is outside scope.
+fn stub_document(text, name, lf) {
+    if not ends_with(text,lf) { return false }
+    let phase = 0
+    for line in split(text,lf) {
+        if phase == 1 {
+            if line != "    raise NotImplementedError" { return false }
+            phase = 2
+        } else {
+            if phase == 0 and line == "def " + name + "(a, b):" {
+                phase = 1
+            } else {
+                if line != "" and not starts_with(line,"#") { return false }
+            }
+        }
+    }
+    return phase == 2
+}
+fn recurrence_key(rule) {
+    return "recurrence." + rule.update + "." + str(rule.index) + "." + str(rule.seed)
+}
+fn validate_rule(row, forgotten) {
+    if not has(row,"rule") { return true }
+    let rule = row.rule
+    assert row.procedure == "public" and not has(row,"basis_keys"), "recurrence ownership"
+    assert type(rule) == "dict" and len(rule) == 4, "recurrence shape"
+    assert rule.update == "multiply" or rule.update == "add", "recurrence operation"
+    assert type(rule.seed) == "int" and has([0,1],rule.seed), "recurrence seed"
+    assert type(rule.index) == "int" and has([0,1],rule.index), "recurrence index"
+    assert rule.schema == "syn-agent.recurrence/v1", "unknown recurrence contract"
+    assert not has(forgotten,recurrence_key(rule)), "forgotten recurrence"
+    return true
+}
+// Only independently labelled source lessons are reusable. A transferred patch
+// cannot create a fresh source lesson just by receiving another positive label.
+fn recall_rule(memo, task) {
+    let absent = {"reason":"NO_STUDY_LESSON"}
+    if task.update == "" { return absent }
+    let chosen = {}
+    let refs = []
+    for sample in memo.samples {
+        if has(sample,"rule") {
+            let rule = sample.rule
+            if task.update == rule.update and task.seed == rule.seed and (task.index == -1 or task.index == rule.index) {
+                for trace in memo.traces {
+                    if trace.key == recurrence_key(rule) or trace.key == sample.task {
+                        return {"reason":"MEMORY_RECHECK_REQUIRED"}
+                    }
+                }
+                if sample.label < 0 { return {"reason":"RECURRENCE_CONFLICT"} }
+                if len(chosen) > 0 and chosen != rule { return {"reason":"RECURRENCE_CONFLICT"} }
+                chosen = rule
+                refs = refs + [sample.source]
+            }
+        }
+    }
+    if len(chosen) == 0 { return absent }
+    let evidence = {"kind":"verified_recurrence","operation":chosen.update,"initial_value":chosen.seed,"base_index":chosen.index,"evidence_refs":refs}
+    return {"reason":"STUDY_LESSON","name":task.name,"signed":false,"hints":[chosen.update,"decrement"],"examples":[],"rule":chosen,"reused":true,"observations":[evidence]}
+}
+fn recurrence_document(text, task, path, lf, memo) {
+    let absent = {"reason":"NO_STUDY_LESSON"}
+    let conflict = {"reason":"RECURRENCE_CONFLICT"}
+    let records = []
+    let line = ""
+    let number = 0
+    let partial = {}
+    let partial_line = 0
+    // Every nonempty source clause must be explained before applying a
+    // rule. Unknown syntax must never turn into absence of evidence.
+    for c in text {
+        if c != lf { line = line + c } else {
+            number = number + 1
+            if starts_with(line,"#") and not starts_with(line,"# ") { return absent }
+            if starts_with(line,"# ") {
+                if len(line) > 240 { return absent }
+                let formula = recurrence_equation(line)
+                if len(formula) > 0 {
+                    if len(partial) > 0 { return conflict }
+                    records = records + [{"rule":formula,"lines":[number]}]
+                } else {
+                    if has(line,"=") { return absent }
+                    let clause = ""
+                    for ch in line + "." {
+                        if ch != "." { clause = clause + ch } else {
+                            let part = recurrence_sentence(clause)
+                            if len(part) > 0 {
+                                if len(partial) == 0 {
+                                    partial = part
+                                    partial_line = number
+                                } else {
+                                    if number > partial_line + 1 or has(partial,"index") == has(part,"index") { return conflict }
+                                    let lines = [partial_line]
+                                    if number != partial_line { lines = lines + [number] }
+                                    if has(part,"index") { partial.index = part.index } else { partial.update = part.update }
+                                    partial.seed = -1
+                                    records = records + [{"rule":partial,"lines":lines}]
+                                    partial = {}
+                                }
+                            } else {
+                                if strip(clause) != "" { return conflict }
+                            }
+                            clause = ""
+                        }
+                    }
+                }
+            }
+            line = ""
+        }
+    }
+    if len(partial) > 0 {
+        if len(records) > 0 or not has(partial,"index") { return conflict }
+        if task.index != -1 and task.index != partial.index { return conflict }
+        // An index alone may narrow recall but cannot teach a new rule.
+        task.index = partial.index
+    }
+    if len(records) == 0 {
+        return recall_rule(memo,task)
+    }
+    let first = item(records,0).rule
+    if task.update != "" and first.update != task.update { return conflict }
+    if task.index != -1 and first.index != task.index { return conflict }
+    let witnesses = []
+    for record in records {
+        if record.rule.update != first.update or record.rule.index != first.index { return conflict }
+        if record.rule.seed != -1 and record.rule.seed != task.seed { return conflict }
+        if len(witnesses) + len(record.lines) > 16 { return absent }
+        witnesses = witnesses + record.lines
+    }
+    let rule = {"update":first.update,"seed":task.seed,"index":first.index,"schema":"syn-agent.recurrence/v1"}
+    if has(memo.forgotten,recurrence_key(rule)) { return absent }
+    let evidence = {"kind":"source_recurrence","path":path,"lines":witnesses,"base_index":first.index,"initial_value":task.seed,"operation":first.update,"parameter":"a","index_argument":"b"}
+    return {"reason":"STUDY_LESSON","name":task.name,"signed":false,"hints":[first.update,"decrement"],"examples":[],"rule":rule,"observations":[evidence]}
+}
+// Challenge the loop with independently derived boundary values. A source
+// formula and a recalled rule must satisfy the same contract before rendering.
+fn recurrence_checks(candidate, rule, scale) {
+    if not has([1,2,3,-1],scale) { return false }
+    let checks = []
+    for a in [0,2] {
+        let first = rule.seed + a
+        let second = rule.seed + 2 * a
+        if rule.update == "multiply" {
+            first = rule.seed * a
+            second = rule.seed * a * a
+        }
+        checks = checks + [[a,0,rule.seed],[a,1,first],[a,2,second]]
+    }
+    return study_fits(candidate,checks,false)
+}
+fn study_body(candidate, signed, offset, scale, lf) {
+    let start = str(candidate.seed)
+    if candidate.seed == -1 { start = "a" }
+    let update = "y"
+    if candidate.update == "add" { update = "x + a" }
+    if candidate.update == "multiply" { update = "x * a" }
+    if candidate.update == "hold" { update = "x" }
+    let reduce = "y - 1"
+    if candidate.reduce == "remainder" { reduce = "x % y" }
+    if candidate.reduce == "halve" { reduce = "y // 2" }
+    let preamble = "    if a < 0 or b < 0:" + lf + "        raise ValueError" + lf
+    if signed { preamble = "    a, b = abs(a), abs(b)" + lf }
+    let counter = "b"
+    if offset == 1 {
+        preamble = "    if a < 0 or b < 1:" + lf + "        raise ValueError" + lf
+        counter = "b - 1"
+    }
+    let result = "x"
+    if scale != 1 { result = "x * " + str(scale) }
+    return preamble + "    x, y = " + start + ", " + counter + lf + "    while y > 0:" + lf + "        x, y = " + update + ", " + reduce + lf + "    return " + result + lf
+}

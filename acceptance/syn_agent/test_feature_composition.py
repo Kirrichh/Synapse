@@ -52,8 +52,11 @@ def test_verified_prefix_only(tmp_path, confirmed):
     value = transfer(confirmed)
     value["feedback"][0].update(oracle=False, terminal="FAILED", c1="GOLD_ORACLE_UNRESOLVED")
     refused(decide(tmp_path / "negative", value), "NO_VERIFIED_FEATURE")
-    refused(decide(tmp_path / "repeat", request(dict(memory=value["memory"], feedback=value["feedback"]),
-                                               name="another")), "FEATURE_QUARANTINED")
+    failed = dict(memory=value["memory"], feedback=value["feedback"])
+    refused(decide(tmp_path / "repeat", request(failed)), "REJECTED_SOLUTION")
+    other = decide(tmp_path / "another", request(failed, name="another"))
+    assert other["action"] == "RETAIN_LOCAL", "a different task lost the composition"
+    assert other["review"]["formula"]["value"] == confirmed["memory"]["episodes"][-1]["formula"]["value"]
     result = decide(tmp_path / "confirmed", transfer(confirmed))
     assert result["action"] == "RETAIN_LOCAL", "missing prefix transfer"
     assert len(set(result["review"]["basis_keys"])) == 3, "lost parent"

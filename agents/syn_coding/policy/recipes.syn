@@ -1,33 +1,30 @@
 fn shared_library(memo, terms, structures) {
     let groups = []
     for row in memo.samples {
-        if has(row,"pattern") {
+        if has(row,"pattern") and live_lesson(row,memo) {
             let tree = row.pattern.tree
             for node in semantic_nodes(tree,terms,structures) {
                 let group = {}
                 for g in groups { if g.node == node { group = g } }
                 if len(group) == 0 {
-                    group = {"node":node,"rows":[],"blocked":false}
+                    group = {"node":node,"rows":[]}
                     groups = groups + [group]
                 }
-                if row.label < 0 { group.blocked = true }
-                if live_lesson(row,memo) { group.rows = group.rows + [row] }
+                group.rows = group.rows + [row]
             }
         }
     }
     let fragments = []
     for g in groups {
-        if not g.blocked {
-            let pair = []
-            for x in g.rows {
-                for y in g.rows {
-                    if len(pair) == 0 and x.pattern.tree[0] != y.pattern.tree[0] and independent_lesson(x,y) {
-                        pair = [x,y]
-                    }
+        let pair = []
+        for x in g.rows {
+            for y in g.rows {
+                if len(pair) == 0 and x.pattern.tree[0] != y.pattern.tree[0] and independent_lesson(x,y) {
+                    pair = [x,y]
                 }
             }
-            if len(pair) > 0 { fragments = fragments + [{"node":g.node,"pair":pair,"rows":g.rows}] }
         }
+        if len(pair) > 0 { fragments = fragments + [{"node":g.node,"pair":pair,"rows":g.rows}] }
     }
     return fragments
 }
@@ -45,12 +42,6 @@ fn recipe_parents(skill, row) {
     }
     if not independent_lesson(parents[0],parents[1]) or parents[0].pattern.tree[0] == parents[1].pattern.tree[0] { return [] }
     return parents
-}
-fn recipe_veto(memo, recipe) {
-    for s in memo.samples {
-        if has(s,"recipe") and s.recipe == recipe and s.label < 0 { return true }
-    }
-    return false
 }
 fn join_term(op, left, right) {
     return {"code":"(" + left.code + " " + op + " " + right.code + ")","values":poly_vector(op,left.values,right.values)}
@@ -70,16 +61,14 @@ fn keep_fit(fits, term, examples, recipe, layer, sources) {
     for fit in fits { if term.values == fit.term.values { return fits } }
     return fits + [{"term":term,"recipe":recipe,"layer":layer,"sources":sources}]
 }
-fn explore_recipes(skill, fits, args, examples, memo) {
+fn explore_recipes(skill, fits, args, examples) {
     for op in ["+","-","*"] {
         for arg in [0,1] {
             if arg == 1 or has(skill.node,1) {
                 for reverse in [false,true] {
                     if not reverse or op == "-" {
                         let r = {"schema":"poly.recipe/v1","fragment":skill.node,"op":op,"arg":arg,"reverse":reverse}
-                        if not recipe_veto(memo,r) {
-                            fits = keep_fit(fits,apply_recipe(r,args),examples,r,"combine",skill.pair)
-                        }
+                        fits = keep_fit(fits,apply_recipe(r,args),examples,r,"combine",skill.pair)
                     }
                 }
             }
@@ -140,7 +129,7 @@ fn next_probe(fits, points, start) {
     if len(best) == 0 { return {"reason":"NO_SAFE_EXPERIMENT","observations":[]} }
     return {"reason":"NEED_EXPERIMENT","observations":[best]}
 }
-fn hierarchical_search(examples, memo, target) {
+fn hierarchical_search(examples, memo, target, blocked) {
     let points = search_points(examples)
     let terms = poly_terms(points)
     let catalogue = depth_two(terms)
@@ -150,11 +139,11 @@ fn hierarchical_search(examples, memo, target) {
     let orders = [[terms[0],terms[1],terms[2]],[terms[1],terms[0],terms[2]]]
     let fits = []
     for skill in skills {
-        for args in orders { fits = explore_recipes(skill,fits,args,examples,memo) }
+        for args in orders { fits = explore_recipes(skill,fits,args,examples) }
     }
     let expanded = []
     for row in memo.samples {
-        if has(row,"recipe") and live_lesson(row,memo) and row.task != target and not has(expanded,row.recipe) and not recipe_veto(memo,row.recipe) {
+        if has(row,"recipe") and live_lesson(row,memo) and row.task != target and not has(expanded,row.recipe) {
             for skill in skills {
                 if skill.node == row.recipe.fragment {
                     let parents = recipe_parents(skill,row)
@@ -167,10 +156,15 @@ fn hierarchical_search(examples, memo, target) {
             }
         }
     }
+    let available = []
+    for fit in fits {
+        if not refused_polynomial(blocked,fit.term.values) { available = available+[fit] }
+    }
+    fits = available
     if len(fits) == 0 { return {"reason":"NO_HIERARCHICAL_FIT","observations":[]} }
     if len(fits) > 1 { return next_probe(fits,points,len(examples)) }
     let chosen = fits[0]
-    let audit = challenge(examples,points,catalogue.pool,chosen.term)
+    let audit = challenge(examples,points,catalogue.pool,chosen.term,blocked)
     if not has(audit,"expression") { return audit }
     let keys = []
     let refs = []
@@ -180,11 +174,11 @@ fn hierarchical_search(examples, memo, target) {
         refs = refs + [s.source]
     }
     let evidence = {"kind":"verified_hierarchy","recipe":chosen.recipe,"layer":chosen.layer,"expression":chosen.term.code,"evidence_refs":refs}
-    let result = {"reason":"LOCAL_HIERARCHICAL_SYNTHESIS","expression":chosen.term.code,"keys":keys,"observations":[evidence] + audit.observations}
+    let result = {"reason":"LOCAL_HIERARCHICAL_SYNTHESIS","expression":chosen.term.code,"values":chosen.term.values,"keys":keys,"observations":[evidence] + audit.observations}
     if chosen.layer == "combine" { result.recipe = chosen.recipe }
     return result
 }
-fn poly_search(examples) {
+fn poly_search(examples,blocked) {
     // All candidates have degree at most four in each variable. Two different
     // such polynomials must disagree on the 5 x 5 grid by the root bound,
     // applied to each variable in turn. No target labels are inferred here.
@@ -205,17 +199,19 @@ fn poly_search(examples) {
                 if op == "-" or left.code <= right.code {
                     if poly_matches(op,left.values,right.values,examples) {
                         let values = poly_vector(op,left.values,right.values)
-                        let code = "(" + left.code + " " + op + " " + right.code + ")"
-                        if op == "*" and left.code == "1" { code = right.code }
-                        if op == "*" and right.code == "1" { code = left.code }
-                        if matches > 0 and values != signature {
-                            return poly_disagreement(points,best,code,signature,values)
-                        }
-                        matches = matches + 1
-                        if best == "" or len(code) < len(best) {
-                            best = code
-                            signature = values
-                            pattern = poly_pattern(op,left.node,right.node,code)
+                        if not refused_polynomial(blocked,values) {
+                            let code = "(" + left.code + " " + op + " " + right.code + ")"
+                            if op == "*" and left.code == "1" { code = right.code }
+                            if op == "*" and right.code == "1" { code = left.code }
+                            if matches > 0 and values != signature {
+                                return poly_disagreement(points,best,code,signature,values)
+                            }
+                            matches = matches + 1
+                            if best == "" or len(code) < len(best) {
+                                best = code
+                                signature = values
+                                pattern = poly_pattern(op,left.node,right.node,code)
+                            }
                         }
                     }
                 }
@@ -224,7 +220,7 @@ fn poly_search(examples) {
     }
     if matches == 0 { return {"reason":"NO_POLYNOMIAL_FIT","observations":[]} }
     let evidence = {"kind":"polynomial_fit","examples":len(examples),"terms":len(terms),"matches":matches,"expression":best}
-    return {"reason":"LOCAL_POLYNOMIAL_SYNTHESIS","observations":[evidence],"expression":best,"pattern":pattern}
+    return {"reason":"LOCAL_POLYNOMIAL_SYNTHESIS","observations":[evidence],"expression":best,"values":signature,"pattern":pattern}
 }
 fn study_patch(material, name, body, lf, empty, review, reason) {
     let path = material.path

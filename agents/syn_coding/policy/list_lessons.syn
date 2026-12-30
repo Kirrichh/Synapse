@@ -32,6 +32,7 @@ fn decision_formula(lesson,statement,result) {
 }
 fn check_formula(row) {
     let f = row.formula
+    if type(f) == "dict" and has(f,"kind") and f.kind == "polynomial" { return check_polynomial_case(row) }
     assert row.procedure == "public" and not has(row,"rule") and not has(row,"recipe") and not has(row,"pattern"), "list formula ownership"
     assert type(f) == "dict" and len(f) == 6 and type(f.builder) == "str" and len(f.builder) > 0 and len(f.builder) <= 64, "formula version"
     assert type(f.name) == "str" and len(f.name) >= 3 and len(f.name) <= 64 and type(f.statement) == "str" and starts_with(f.statement,"Implement " + f.name + " in "), "formula case"
@@ -72,21 +73,74 @@ fn check_formula(row) {
 // a set so reordering or adding a row cannot revive a failed candidate.
 fn matches_case(f,name,statement,rows) {
     if f == null { return false }
-    if f.builder != list_builder() or f.name != name or f.statement != statement { return false }
+    let builder = list_builder()
+    if f.kind == "polynomial" { builder = polynomial_builder() }
+    if f.builder != builder or f.name != name or f.statement != statement { return false }
     for r in f.rows { if not has(rows,r) { return false } }
     return true
 }
+// Compare values on independent controls. The one-element inputs cover
+// every gate and both initial states. Longer inputs exercise all lags,
+// differences, products and strides. Include every prefix, not just totals.
+fn behavior_controls() {
+    return [[-3,0,1,2,-1,0,2,1,-1,3,4,-2,-2,0,2,-3],[2,1,-4,-1,-1,2,-3,3,0,-2,1,2,0,1,0,4],[-1,0,0,0,0,0,0,0]]
+}
+fn behavior_path(kind,v,xs,seed) {
+    if kind == "features" { return feature_trace(v,xs,seed,true) }
+    if kind == "lag" { return lag_trace(v[0],v[1],xs,seed) }
+    if v.out == "list" { return list_run(v,xs,seed) }
+    let path = []
+    let prefix = []
+    for x in xs {
+        prefix = prefix+[x]
+        path = path+[list_run(v,prefix,seed)]
+    }
+    return path
+}
+fn behavior_signature(kind,v,scan) {
+    let values = []
+    let probes = list_witnesses()
+    if kind == "program" { values = list_signature(v,probes) } else {
+        for p in probes {
+            let y = behavior_path(kind,v,p[0],p[1])
+            if scan { values = values+[y] } else { values = values+[y[0]] }
+        }
+    }
+    let paths = []
+    for xs in behavior_controls() { paths = paths+[behavior_path(kind,v,xs,0)] }
+    return {"singles":values,"paths":paths}
+}
+fn rejected_behavior(blocked,kind,v) {
+    if len(blocked.signatures) == 0 { return false }
+    if has(blocked[kind],v) { return true }
+    return has(blocked.signatures,behavior_signature(kind,v,blocked.scan))
+}
+fn fits_case(f,scan,rows) {
+    if f.kind == "program" { return list_fits(f.value,rows) }
+    if f.kind == "features" { return feature_consistent(f.value,rows,scan) }
+    for r in rows {
+        let path = behavior_path(f.kind,f.value,r[0],r[1])
+        if scan {
+            if path != r[2] { return false }
+        } else {
+            let y = r[1]
+            if len(path) > 0 { y = path[len(path)-1] }
+            if y != r[2] { return false }
+        }
+    }
+    return true
+}
 fn refused_formulas(memo,lesson,statement) {
-    let blocked = {"features":[],"lag":[],"program":[],"parts":[],"first_trial":[],"priority_trials":0}
+    let blocked = {"signatures":[],"hit":false,"scan":type(lesson.rows[0][2]) == "list","features":[],"lag":[],"program":[]}
     for s in memo.samples {
         if s.label < 0 and has(s,"formula") {
             let f = s.formula
             if matches_case(f,lesson.name,statement,lesson.rows) {
+                let signature = behavior_signature(f.kind,f.value,blocked.scan)
+                if not has(blocked.signatures,signature) { blocked.signatures = blocked.signatures+[signature] }
+                if fits_case(f,blocked.scan,lesson.rows) { blocked.hit = true }
                 if f.kind == "features" {
                     blocked.features = blocked.features + [f.value]
-                    for term in f.value {
-                        if not has(blocked.parts,term) { blocked.parts = blocked.parts+[term] }
-                    }
                 }
                 if f.kind == "lag" { blocked.lag = blocked.lag + [f.value] }
                 if f.kind == "program" { blocked.program = blocked.program + [f.value] }
@@ -94,16 +148,6 @@ fn refused_formulas(memo,lesson,statement) {
         }
     }
     return blocked
-}
-// Search diagnostics are per transition. These parts never enter the
-// verified library, training labels or authority to submit a patch.
-fn priority_trial(blocked,choice) {
-    if blocked.priority_trials == 0 { blocked.first_trial = choice }
-    blocked.priority_trials = blocked.priority_trials+1
-}
-fn shares_part(terms,parts) {
-    for term in terms { if has(parts,term) { return true } }
-    return false
 }
 fn list_lesson(text, statement, path, lf) {
     let bad = {"ok":false}

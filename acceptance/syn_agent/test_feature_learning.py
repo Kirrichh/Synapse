@@ -10,6 +10,10 @@ from acceptance.syn_agent.test_list_synthesis import POINTS, lesson
 
 HOLD = ([1, -1, 0, 1, 1, 0, -1, 0, 1, -1, 1, 0, 0, -1, -1, 1], 1)
 EXAMPLES = POINTS + [HOLD]
+# The same general-purpose corpus as the three-term composition tests.
+WORK = POINTS + [([1, 0, -1, 2, 1], 1), ([0, 1, 2, -2, 0, 0, 1], -3),
+                 ([0, 0, -2, 1, 1], 0), ([-1, -1, 2, 0, 1, -1], 0)]
+OBSERVED = WORK + [HOLD]
 TERMS = [[-1, [0, 1, "raw", 1]], [2, [3, 5, "neg", 1]]]
 
 
@@ -22,11 +26,11 @@ def progress(xs, seed):
     return [signal(xs[:i+1], seed) for i in range(len(xs))]
 
 
-def learn(points=EXAMPLES, fn=signal, name="signal"):
+def learn(points=OBSERVED, fn=signal, name="signal"):
     return mode(lesson(name, fn, points=points), "generated feature examples")
 
 
-def reuse(model, points=EXAMPLES, fn=progress):
+def reuse(model, points=OBSERVED, fn=progress):
     return mode(lesson("progress", fn, model, points=points), "verified feature operations")
 
 
@@ -53,7 +57,12 @@ def test_active_recovery_from_empty_inputs(tmp_path):
 
 
 def test_automatic_expansion_after_lag_failure(tmp_path):
-    out = decide(tmp_path, lesson("signal", signal, points=EXAMPLES + [([1, 2, 3], 0), ([2, 4, 6], 0)]))
+    points = EXAMPLES + [([1, 2, 3], 0), ([2, 4, 6], 0)]
+    initial = decide(tmp_path / "ambiguous", lesson("signal", signal, points=points))
+    refused(initial, "NEED_EXPERIMENT")
+    q, = initial["review"]["observations"]
+    assert q["coverage"]["survivors"] == 9 and q["design"]["worst"] == 1
+    out = decide(tmp_path / "answer", lesson("signal", signal, points=points + [(q["a"], q["b"])]))
     assert out["action"] == "RETAIN_LOCAL"
     assert out["review"]["list_stage"]["terms"] == TERMS
 
@@ -99,6 +108,7 @@ def test_reject_bad_extrapolation(tmp_path):
     (learn(name="abs"), "INVALID_LIST_LESSON"),
     (learn(POINTS + [([0]*17, 1)]), "INVALID_LIST_LESSON"),
     (reuse(None, fn=signal), "INVALID_LIST_LESSON"),
+    (reuse(None, EXAMPLES), "NEED_EXPERIMENT"),
     (reuse(None), "NO_VERIFIED_FEATURE"),
 ])
 def test_fail_closed(tmp_path, val, reason):
@@ -111,7 +121,7 @@ def support(tmp_path_factory):
 
 
 def test_transfer_and_forget(tmp_path, support):
-    pending = decide(tmp_path / "pending", reuse(support, POINTS))
+    pending = decide(tmp_path / "pending", reuse(support, WORK))
     refused(pending, "NEED_EXPERIMENT")
     assert pending["review"]["observations"][0]["phase"] == "validate"
     out = decide(tmp_path / "transfer", reuse(support))

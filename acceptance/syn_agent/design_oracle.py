@@ -49,12 +49,10 @@ def cost(outputs):
     return sum(n*n for n in counts.values()), max(counts.values())
 
 
-def objectives(remaining, first, second, horizon):
+def objectives(remaining, horizon):
     table = [values(xs) for xs in PROBES]
     scores = {}
     for i, xs in enumerate(table):
-        if predict(first, xs) == predict(second, xs):
-            continue
         groups = defaultdict(list)
         for p in remaining:
             groups[predict(p, xs)].append(p)

@@ -94,8 +94,8 @@
     {
       "id": "local-replacement",
       "path": "agent.syn",
-      "before": "if position == location { result = result + replacement }",
-      "after": "if position == location { result = result + old }",
+      "before": "return {\"text\":replace(text,old,replacement),\"count\":1}",
+      "after": "return {\"text\":text,\"count\":1}",
       "case": "acceptance/syn_agent/test_local_planning.py::test_local_multiline_edit_is_verified_without_a_model[training]",
       "failure": [
         "constructed multiline patch did not satisfy the oracle"
@@ -124,7 +124,7 @@
     {
       "id": "fact-basis",
       "path": "agent.syn",
-      "before": "if row.contract == procedure.signature and row.fact_id == fact.id {",
+      "before": "if row.contract == procedure.signature and row.fact_key == fact.key and row.fact_id == fact.id {",
       "after": "if row.contract == procedure.signature {",
       "case": "acceptance/syn_agent/test_state_lifecycle.py::test_changed_basis_cannot_reuse_old_learning[fact]",
       "failure": [
@@ -144,8 +144,8 @@
     {
       "id": "task-applicability",
       "path": "agent.syn",
-      "before": "if overlap(procedure.task_terms,task_terms) == len(procedure.task_terms) and ends_with(edit.path,procedure.path_suffix) and edit.old == procedure.old {",
-      "after": "if ends_with(edit.path,procedure.path_suffix) and edit.old == procedure.old {",
+      "before": "if overlap(procedure.task_terms,task_terms) == len(procedure.task_terms) and ends_with(edit.path,procedure.path_suffix) and (edit.old == procedure.old or wrapped) {",
+      "after": "if ends_with(edit.path,procedure.path_suffix) and (edit.old == procedure.old or wrapped) {",
       "case": "acceptance/syn_agent/test_transfer.py::test_task_and_source_preconditions_bound_transfer",
       "failure": [
         "unrelated proposal lost normal system verification",
@@ -407,7 +407,7 @@
     {
       "id": "v15-inventory",
       "path": "agent.syn",
-      "before": "size = size + len(group)",
+      "before": "size = size + len(kept)",
       "after": "size = size + 1",
       "case": "acceptance/syn_agent/test_expanding_design.py::test_cost_switch_and_coverage",
       "failure": [
@@ -427,7 +427,7 @@
     {
       "id": "v15-coverage",
       "path": "agent.syn",
-      "before": "\"outside\":pool.size-local.count",
+      "before": "\"outside\":pool.size-family.count",
       "after": "\"outside\":0",
       "case": "acceptance/syn_agent/test_expanding_design.py::test_cost_switch_and_coverage",
       "failure": [
@@ -437,8 +437,8 @@
     {
       "id": "v15-budget",
       "path": "agent.syn",
-      "before": "room >= 2 and lesson.strategy",
-      "after": "room >= 1 and lesson.strategy",
+      "before": "if room < 2 or math[0][1] == 1",
+      "after": "if room < 1 or math[0][1] == 1",
       "case": "acceptance/syn_agent/test_expanding_design.py::test_contingent_lookahead",
       "failure": [
         "overbooked the second question"
@@ -447,18 +447,18 @@
     {
       "id": "v15-horizon",
       "path": "agent.syn",
-      "before": "score = future + score",
-      "after": "score = score + future",
+      "before": "if room < 2 or math[0][1] == 1",
+      "after": "if room < 2 or math[0][1] >= 1",
       "case": "acceptance/syn_agent/test_expanding_design.py::test_contingent_lookahead",
       "failure": [
-        "wrong continuation"
+        "lost lookahead"
       ]
     },
     {
       "id": "v15-expansion",
       "path": "agent.syn",
-      "before": "local.count == 0 and not expand",
-      "after": "local.count == 0",
+      "before": "family.count == 0 and not expand",
+      "after": "family.count == 0",
       "case": "acceptance/syn_agent/test_feature_composition.py::test_expand_only_after_failure",
       "failure": [
         "lost expansion"
@@ -477,11 +477,11 @@
     {
       "id": "v15-negative",
       "path": "agent.syn",
-      "before": "if s.composition.terms == terms { return true }",
-      "after": "if s.composition.terms == terms { return false }",
+      "before": "if blocked.hit and has([\"NO_LIST_FIT\"",
+      "after": "if false and has([\"NO_LIST_FIT\"",
       "case": "acceptance/syn_agent/test_feature_composition.py::test_verified_prefix_only",
       "failure": [
-        "RETAIN_LOCAL"
+        "REJECTED_SOLUTION"
       ]
     },
     {
@@ -493,6 +493,291 @@
       "failure": [
         "RETAIN_LOCAL"
       ]
+    }
+  ],
+  "syn_method": "For each syn_case, replace its unique before string with after in agent.syn. Drop only the last print(transition(agent_input)) line and concatenate hybrid_fixtures.syn and <scenario>.syn. Run both control and mutant with synapse run --durable and LF/CR in agent_input. Count only the named assertion after the control passes. Archived cases use the bundle, fixture and scenario at the recorded revision, with the old expectations.",
+  "syn_cases": [
+    {
+      "id": "behavior-gates",
+      "scenario": "refusal_behavior",
+      "before": "return has(blocked.signatures,behavior_signature(kind,v,blocked.scan))",
+      "after": "return false",
+      "assertion": "gate alias escaped"
+    },
+    {
+      "id": "feature-alias",
+      "scenario": "refusal_behavior",
+      "before": "feature_exclusions(lesson.blocked,space)",
+      "after": "let ignored = false",
+      "assertion": "alias entered feature inventory"
+    },
+    {
+      "id": "lag-path",
+      "scenario": "refusal_behavior",
+      "before": "if kind == \"lag\" { return lag_trace(v[0],v[1],xs,seed) }",
+      "after": "if kind == \"lag\" { return feature_trace([[1,[0,-1,\"raw\",1]]],xs,seed,true) }",
+      "assertion": "lag lost"
+    },
+    {
+      "id": "eviction",
+      "scenario": "refusal_retention",
+      "before": "s.source == episode.source and s.label > 0 and has(s,\"formula\")",
+      "after": "s.source == episode.source and has(s,\"formula\")",
+      "assertion": "eviction lost refusal"
+    },
+    {
+      "id": "compaction",
+      "scenario": "hybrid_refusal_alternative",
+      "before": "if sample.label > 0 and has(sample,\"formula\")",
+      "after": "if has(sample,\"formula\")",
+      "assertion": "compaction lost refusal"
+    },
+    {
+      "id": "template-scope",
+      "scenario": "refusal_templates",
+      "before": "if has(sample,\"pattern\") and live_lesson(sample,memo) {",
+      "after": "if has(sample,\"pattern\") and sample.label < 0 { return [] }\n        if has(sample,\"pattern\") and live_lesson(sample,memo) {",
+      "assertion": "missing initial candidate"
+    },
+    {
+      "id": "template-outputs",
+      "scenario": "refusal_templates",
+      "before": "if not has(blocked.grids,polynomial_grid(values,blocked.start)) { return false }",
+      "after": "return false",
+      "assertion": "same polynomial repeated"
+    },
+    {
+      "id": "transfer-outputs",
+      "scenario": "refusal_templates",
+      "before": "if not refused_polynomial(blocked,values) {\n                        let code = \"(\" + left.code + \" \" + tree[0]",
+      "after": "if true {\n                        let code = \"(\" + left.code + \" \" + tree[0]",
+      "assertion": "repeated template transfer"
+    },
+    {
+      "id": "renderer",
+      "scenario": "hybrid_refusal",
+      "before": "if f.builder != builder or f.name != name or f.statement != statement",
+      "after": "if f.name != name or f.statement != statement",
+      "assertion": "new renderer blocked"
+    },
+    {
+      "id": "examples",
+      "scenario": "hybrid_refusal",
+      "before": "for r in f.rows { if not has(rows,r) { return false } }",
+      "after": "if len(rows) == 0 { return false }",
+      "assertion": "missing examples"
+    },
+    {
+      "id": "case-only",
+      "scenario": "hybrid_refusal_transfer",
+      "before": "if f.builder != builder or f.name != name or f.statement != statement",
+      "after": "if f.builder != builder",
+      "assertion": "unrelated task lost teacher"
+    },
+    {
+      "id": "explicit-refusal",
+      "scenario": "hybrid_refusal",
+      "before": "result.reason) { empty.reason = \"REJECTED_SOLUTION\" }",
+      "after": "result.reason) { empty.reason = result.reason }",
+      "assertion": "refusal reason hidden"
+    },
+    {
+      "id": "transfer-order",
+      "scenario": "hybrid_refusal_order",
+      "before": "matches = matches+[choice]",
+      "after": "matches = [choice]+matches",
+      "assertion": "shared part changed normal order"
+    },
+    {
+      "id": "pair-removal",
+      "scenario": "hybrid_refusal_pairs",
+      "before": "kept = allowed_prefixes(group,j,k,basis)",
+      "after": "kept = group",
+      "assertion": "wrong exclusion count"
+    },
+    {
+      "id": "triple-removal",
+      "scenario": "hybrid_refusal_pairs",
+      "before": "if len(ids) == 3 {",
+      "after": "if len(ids) == 4 {",
+      "assertion": "wrong triple exclusion count"
+    },
+    {
+      "id": "direct-depth",
+      "scenario": "stage2_synthesis",
+      "before": "inventory(basis,problem.labels,3,expand",
+      "after": "inventory(basis,problem.labels,2,expand",
+      "assertion": "no direct solution"
+    },
+    {
+      "id": "transfer-depth",
+      "scenario": "stage2_survivor",
+      "before": "inventory(basis,problem.labels,3,expand",
+      "after": "inventory(basis,problem.labels,2,expand",
+      "assertion": "unseen rival ignored"
+    },
+    {
+      "id": "budget-report",
+      "scenario": "hybrid_planning",
+      "before": "\"reason\":\"QUESTION_BUDGET\"",
+      "after": "\"reason\":\"EXACT\"",
+      "assertion": "hidden fallback"
+    },
+    {
+      "id": "all-survivors",
+      "scenario": "stage2_minimax",
+      "before": "\"scope\":scope,\"measured\":pool.size",
+      "after": "\"scope\":scope,\"measured\":2",
+      "assertion": "wrong objective"
+    },
+    {
+      "id": "unverified-teacher",
+      "scenario": "stage2_survivor",
+      "before": "if len(matches) != 1 { return lag_failure(\"NO_VERIFIED_FEATURE\") }",
+      "after": "if len(matches) != 1 { return lag_failure(\"NO_GLOBAL_FIT\") }",
+      "assertion": "guess after rejection"
+    },
+    {
+      "id": "scan-collisions",
+      "scenario": "stage2_minimax",
+      "before": "code = code*radix+y",
+      "after": "code = y",
+      "assertion": "earlier prefixes lost"
+    }
+  ],
+  "archived_syn_cases": [
+    {
+      "id": "archive-024372b-1",
+      "revision": "024372b08a1c089624362798507834b0c45d2364",
+      "scenario": "hybrid_refusal",
+      "before": "if f.builder != list_builder() or f.name != name or f.statement != statement",
+      "after": "if f.name != name or f.statement != statement"
+    },
+    {
+      "id": "archive-024372b-2",
+      "revision": "024372b08a1c089624362798507834b0c45d2364",
+      "scenario": "hybrid_refusal",
+      "before": "for r in f.rows { if not has(rows,r) { return false } }",
+      "after": "if len(rows) == 0 { return false }"
+    },
+    {
+      "id": "archive-024372b-3",
+      "revision": "024372b08a1c089624362798507834b0c45d2364",
+      "scenario": "hybrid_refusal_transfer",
+      "before": "if f.builder != list_builder() or f.name != name or f.statement != statement",
+      "after": "if f.builder != list_builder()"
+    },
+    {
+      "id": "archive-024372b-4",
+      "revision": "024372b08a1c089624362798507834b0c45d2364",
+      "scenario": "hybrid_refusal_alternative",
+      "before": "not has(blocked,stage.terms)",
+      "after": "true"
+    },
+    {
+      "id": "archive-024372b-5",
+      "revision": "024372b08a1c089624362798507834b0c45d2364",
+      "scenario": "hybrid_refusal_list",
+      "before": "not has(lesson.blocked.program,p) { choices",
+      "after": "true { choices"
+    },
+    {
+      "id": "archive-024372b-6",
+      "revision": "024372b08a1c089624362798507834b0c45d2364",
+      "scenario": "hybrid_refusal_lag",
+      "before": "not has(blocked,[s.list_stage.terms,op])",
+      "after": "true"
+    },
+    {
+      "id": "archive-024372b-7",
+      "revision": "024372b08a1c089624362798507834b0c45d2364",
+      "scenario": "hybrid_refusal_composed",
+      "before": "not has(blocked,c.terms)",
+      "after": "true"
+    },
+    {
+      "id": "archive-024372b-8",
+      "revision": "024372b08a1c089624362798507834b0c45d2364",
+      "scenario": "hybrid_refusal_alternative",
+      "before": "sample.formula = null",
+      "after": "sample.formula = sample.formula"
+    },
+    {
+      "id": "archive-024372b-9",
+      "revision": "024372b08a1c089624362798507834b0c45d2364",
+      "scenario": "hybrid_refusal",
+      "before": "if not has(blocked,pair) { fits",
+      "after": "if true { fits"
+    },
+    {
+      "id": "archive-024372b-10",
+      "revision": "024372b08a1c089624362798507834b0c45d2364",
+      "scenario": "hybrid_refusal",
+      "before": "observation.formula = episode.formula",
+      "after": "observation.formula = null"
+    },
+    {
+      "id": "archive-ea141c4-1",
+      "revision": "ea141c47fad0bf62c339261419417ea21fc723a3",
+      "scenario": "hybrid_refusal_pairs",
+      "before": "fits = retry_pairs(space,columns,target,blocked)",
+      "after": "fits = []"
+    },
+    {
+      "id": "archive-ea141c4-2",
+      "revision": "ea141c47fad0bf62c339261419417ea21fc723a3",
+      "scenario": "hybrid_refusal_pairs",
+      "before": "if not has(blocked.features,pair)",
+      "after": "if true"
+    },
+    {
+      "id": "archive-ea141c4-3",
+      "revision": "ea141c47fad0bf62c339261419417ea21fc723a3",
+      "scenario": "hybrid_refusal_pairs",
+      "before": "if not has(blocked.parts,[k,space[i]])",
+      "after": "if false"
+    },
+    {
+      "id": "archive-ea141c4-4",
+      "revision": "ea141c47fad0bf62c339261419417ea21fc723a3",
+      "scenario": "hybrid_refusal_order",
+      "before": "tiers = [true,false]",
+      "after": "tiers = [false,true]"
+    },
+    {
+      "id": "archive-ea141c4-5",
+      "revision": "ea141c47fad0bf62c339261419417ea21fc723a3",
+      "scenario": "hybrid_refusal_family",
+      "before": "if has(basis.vetoes,ids) { return false }",
+      "after": "if false { return false }"
+    },
+    {
+      "id": "archive-ea141c4-6",
+      "revision": "ea141c47fad0bf62c339261419417ea21fc723a3",
+      "scenario": "hybrid_refusal_family",
+      "before": "kept = allowed_prefixes(group,j,k,basis)",
+      "after": "kept = group"
+    },
+    {
+      "id": "archive-ea141c4-7",
+      "revision": "ea141c47fad0bf62c339261419417ea21fc723a3",
+      "scenario": "hybrid_refusal_lag",
+      "before": "if priority { preferred = preferred+[choice] }",
+      "after": "if false { preferred = preferred+[choice] }"
+    },
+    {
+      "id": "archive-ea141c4-8",
+      "revision": "ea141c47fad0bf62c339261419417ea21fc723a3",
+      "scenario": "hybrid_refusal_list",
+      "before": "if p.gate == old.gate and p.transform == old.transform { return true }",
+      "after": "if false { return true }"
+    },
+    {
+      "id": "archive-ea141c4-9",
+      "revision": "ea141c47fad0bf62c339261419417ea21fc723a3",
+      "scenario": "hybrid_refusal",
+      "before": "if blocked.priority_trials == 0 { blocked.first_trial = choice }",
+      "after": "if false { blocked.first_trial = choice }"
     }
   ]
 }

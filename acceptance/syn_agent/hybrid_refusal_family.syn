@@ -5,11 +5,8 @@ let mode = "hybrid feature operations"
 let rejected = case_feedback(case_input(lesson.rows,mode,test_parents(),"c"),"c",false)
 let retry = case_input(lesson.rows+[[[2,1],1,6]],mode,rejected,"d")
 let out = transition(retry)
-assert out.action == "ABSTAIN" and out.review.reason == "NO_PARAMETER_FIT", "failed binding repeated"
-let evidence = out.review.observations[0]
-let excluded = rejected.samples[2].formula.value
-assert evidence.priority_trials > 0 and evidence.first_trial != excluded, "no alternative"
-assert shares_part(evidence.first_trial,excluded), "lost inherited term"
+assert out.action == "ABSTAIN" and out.review.reason == "REJECTED_SOLUTION", "failed binding repeated"
+assert out.review.observations[0].compatible and out.review.observations[0].applicable == 1, "missing exclusion"
 // Underconstrained input isolates the shared-prefix case. All signs and
 // gains tie. Compare exact counts with and without a single veto.
 let x = [0,-1,"raw",1]
@@ -21,7 +18,7 @@ let base = signed_basis(space,zero)
 let before = inventory(base,[0],3,true)
 let pair = [[-2,x],[-2,y]]
 let triple = pair+[[-2,z]]
-let blocked = {"features":[triple],"parts":triple,"first_trial":[],"priority_trials":0}
+let blocked = {"features":[triple]}
 let guided = case_basis(signed_basis(space,zero),blocked)
 let after = inventory(guided,[0],3,true)
 assert before.full and not after.full and after.size == before.size-1, "wrong global count"

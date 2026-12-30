@@ -1,0 +1,41 @@
+// Absolute input plus total variation and a signed alternative are
+// indistinguishable until a value below -1 appears. The old policy
+// submitted the former on these inputs before the latter was learned.
+let rows = []
+for xs in [[-1],[0],[1],[1,-1,0,2,-1,1,1],[0,2,1,0,-1,-1,3],[1,1,-1,0,0,3,-1,0,1],feature_check()] {
+    let y = 1
+    let path = []
+    for i in range(len(xs)) {
+        y = y+abs(xs[i])
+        if i > 0 { y = y+abs(xs[i]-xs[i-1]) }
+        path = path+[y]
+    }
+    rows = rows+[[xs,1,path]]
+}
+let mode = "verified feature operations"
+let variation = [1,[3,-1,"abs",1]]
+let past = [[1,[0,-1,"abs",1]],variation]
+let replacement = [[1,[0,-1,"raw",1]],[2,[0,-1,"neg",1]],variation]
+let taught = test_teach(test_memory(),"a",past)
+let trial = case_input(rows,mode,taught,"b")
+let ask = transition(trial)
+assert ask.review.reason == "NEED_EXPERIMENT", "unseen rival ignored"
+let q = ask.review.observations[0]
+assert q.coverage.survivors == 2 and q.coverage.local == 1, "wrong number of rivals"
+assert q.first == past and q.second == replacement, "wrong witnesses"
+assert q.design.scope == "working_traces" and q.design.worst == 1, "inexact probe"
+let failed = prior_transfer(trial,"b",past,"a"*64)
+let unknown = transition(case_input(rows,mode,failed,"c"))
+assert unknown.review.reason == "NO_VERIFIED_FEATURE" and unknown.candidate.diff_text == "", "guess after rejection"
+let learned = test_teach(failed,"c",replacement)
+let out = transition(case_input(rows,mode,learned,"d"))
+assert out.action == "RETAIN_LOCAL" and out.review.basis_keys == ["c"*64], "unnecessary question"
+assert out.review.observations[0].coverage.survivors == 1 and out.review.formula.value == replacement, "wrong survivor"
+assert feature_trace(replacement,[-4,-2,1,0],0,true) == [-2,0,4,5], "unseen prefix"
+let compacted = compact_key(learned,"b"*64)
+let repeated = transition(case_input(rows,mode,compacted,"e"))
+assert repeated.action == out.action and repeated.review == out.review and repeated.candidate == out.candidate, "compact revived ambiguity"
+let duplicate = test_teach(learned,"e",replacement)
+let again = transition(case_input(rows,mode,duplicate,"f"))
+assert again.action == "RETAIN_LOCAL" and again.review.observations[0].coverage.local == 1, "duplicate counted twice"
+print("sole verified alternative passed")

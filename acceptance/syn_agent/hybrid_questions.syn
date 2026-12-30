@@ -28,7 +28,8 @@ for step in range(12) {
                     predictive = true
                 }
                 if step == 1 {
-                    assert q.design.greedy != q.a and q.design.forecast.cost == [14613,21], "lost conditional split"
+                    assert q.design.measured == q.coverage.survivors and q.design.worst == 164, "minimax constraint"
+                    assert q.design.forecast.cost == [17383,26], "lost conditional split"
                     assert q.design.forecast.trials == 6 and q.design.forecast.continuations == 6, "shortlist"
                 }
                 print([q.a,q.coverage,q.design])

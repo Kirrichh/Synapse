@@ -93,40 +93,84 @@ fn check_pattern(record) {
     assert compound and seen == [0,1], "two independent slots required"
     return true
 }
+// Store data only. The expression is an audit field, never evaluated.
+// Search already computes a separating grid after the training rows.
+fn polynomial_builder() { return "polynomial.patch/v1" }
+fn polynomial_grid(values,start) {
+    let grid = []
+    for i in range(start,len(values)) { grid = grid+[values[i]] }
+    return grid
+}
+fn polynomial_case(lesson,statement,result) {
+    let v = {"expression":result.expression,"grid":polynomial_grid(result.values,len(lesson.examples))}
+    return {"builder":polynomial_builder(),"kind":"polynomial","name":lesson.name,"statement":statement,"rows":lesson.examples,"value":v}
+}
+fn check_polynomial_case(row) {
+    let f = row.formula
+    assert row.procedure == "public" and not has(row,"list_stage") and not has(row,"composition") and not has(row,"rule"), "polynomial ownership"
+    assert len(f) == 6 and type(f.builder) == "str" and len(f.builder) > 0 and len(f.builder) <= 64, "polynomial version"
+    assert type(f.name) == "str" and len(f.name) >= 3 and len(f.name) <= 64 and type(f.statement) == "str" and starts_with(f.statement,"Implement " + f.name + " in "), "polynomial case"
+    assert type(f.rows) == "list" and len(f.rows) >= 3 and len(f.rows) <= 8, "polynomial examples"
+    let seen = []
+    for r in f.rows {
+        assert type(r) == "list" and len(r) == 3 and not has(seen,[r[0],r[1]]), "polynomial row"
+        for n in r { assert type(n) == "int" and abs(n) <= 256, "polynomial example value" }
+        seen = seen+[[r[0],r[1]]]
+    }
+    let v = f.value
+    assert type(v) == "dict" and len(v) == 2 and type(v.expression) == "str" and len(v.expression) > 0 and len(v.expression) <= 128, "polynomial expression"
+    let size = 81
+    if ends_with(f.statement,"at depth <= 2.") { size = 25 }
+    assert type(v.grid) == "list" and len(v.grid) == size, "polynomial witnesses"
+    for y in v.grid { assert type(y) == "int", "polynomial output" }
+    return true
+}
+fn polynomial_refusals(memo,lesson,statement) {
+    let grids = []
+    for s in memo.samples {
+        if s.label < 0 and has(s,"formula") {
+            let f = s.formula
+            if matches_case(f,lesson.name,statement,lesson.examples) {
+                if f.kind == "polynomial" and not has(grids,f.value.grid) { grids = grids+[f.value.grid] }
+            }
+        }
+    }
+    return {"grids":grids,"start":len(lesson.examples),"hit":false}
+}
+fn refused_polynomial(blocked,values) {
+    if len(blocked.grids) == 0 { return false }
+    if not has(blocked.grids,polynomial_grid(values,blocked.start)) { return false }
+    blocked.hit = true
+    return true
+}
 // Derive the library from retained evidence. No cached skill can survive
 // forgetting, evade a negative label or become its own training example.
 fn poly_library(memo) {
     let groups = []
     for sample in memo.samples {
-        if has(sample,"pattern") {
+        if has(sample,"pattern") and live_lesson(sample,memo) {
             let group = {}
             for entry in groups {
                 if entry.tree == sample.pattern.tree { group = entry }
             }
             if len(group) == 0 {
-                group = {"tree":sample.pattern.tree,"blocked":false,"support":[]}
+                group = {"tree":sample.pattern.tree,"support":[]}
                 groups = groups + [group]
-            }
-            if sample.label < 0 { group.blocked = true }
-            for trace in memo.traces {
-                if trace.key == sample.task { group.blocked = true }
             }
             group.support = group.support + [sample]
         }
     }
     let library = []
     for group in groups {
-        if not group.blocked {
-            let selected = {}
-            for x in group.support {
-                for y in group.support {
-                    if x.pattern.first == "a" and y.pattern.first == "b" and x.task != y.task and x.proposal != y.proposal and x.source != y.source {
-                        selected = {"tree":group.tree,"keys":[x.task,y.task],"refs":[x.source,y.source]}
-                    }
+        let selected = {}
+        for x in group.support {
+            for y in group.support {
+                if x.pattern.first == "a" and y.pattern.first == "b" and x.task != y.task and x.proposal != y.proposal and x.source != y.source {
+                    selected = {"tree":group.tree,"keys":[x.task,y.task],"refs":[x.source,y.source]}
                 }
             }
-            if len(selected) > 0 { library = library + [selected] }
         }
+        if len(selected) > 0 { library = library + [selected] }
     }
     return library
 }
@@ -136,7 +180,7 @@ fn poly_branch(node, arguments) {
     let y = arguments[node[2]]
     return {"code":"(" + x.code + " " + node[0] + " " + y.code + ")","values":poly_vector(node[0],x.values,y.values)}
 }
-fn poly_compose(examples, memo) {
+fn poly_compose(examples, memo, blocked) {
     let library = poly_library(memo)
     if len(library) == 0 { return {"reason":"NO_VERIFIED_PATTERN","observations":[]} }
     if len(library) > 4 { return {"reason":"PATTERN_SEARCH_LIMIT","observations":[]} }
@@ -159,14 +203,16 @@ fn poly_compose(examples, memo) {
                 let right = poly_branch(tree[2],arguments)
                 if poly_matches(tree[0],left.values,right.values,examples) {
                     let values = poly_vector(tree[0],left.values,right.values)
-                    let code = "(" + left.code + " " + tree[0] + " " + right.code + ")"
-                    if best != "" and values != signature {
-                        return poly_disagreement(points,best,code,signature,values)
-                    }
-                    if best == "" or len(code) < len(best) {
-                        best = code
-                        signature = values
-                        chosen = skill
+                    if not refused_polynomial(blocked,values) {
+                        let code = "(" + left.code + " " + tree[0] + " " + right.code + ")"
+                        if best != "" and values != signature {
+                            return poly_disagreement(points,best,code,signature,values)
+                        }
+                        if best == "" or len(code) < len(best) {
+                            best = code
+                            signature = values
+                            chosen = skill
+                        }
                     }
                 }
             }
@@ -174,7 +220,7 @@ fn poly_compose(examples, memo) {
     }
     if best == "" { return {"reason":"NO_COMPOSITION_FIT","observations":[]} }
     let evidence = {"kind":"verified_composition","tree":chosen.tree,"expression":best,"evidence_refs":chosen.refs}
-    return {"reason":"LOCAL_POLYNOMIAL_COMPOSITION","expression":best,"keys":chosen.keys,"observations":[evidence]}
+    return {"reason":"LOCAL_POLYNOMIAL_COMPOSITION","expression":best,"values":signature,"keys":chosen.keys,"observations":[evidence]}
 }
 // Abstract a proper subtree by local first use. Equal slots stay tied.
 // A root and its sibling are context, not part of the shared operation.

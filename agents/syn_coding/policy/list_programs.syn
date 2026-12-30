@@ -120,34 +120,20 @@ fn list_library(memo, target) {
     }
     return {"maps":maps,"updates":updates}
 }
-// Prefer familiar list operations without changing the domain of the
-// audit. A zero factor means no accumulator and is not a reusable update.
-fn list_priority(p,blocked) {
-    for old in blocked.program {
-        if p.gate == old.gate and p.transform == old.transform { return true }
-        if p.factor != 0 and p.factor == old.factor { return true }
-    }
-    return false
-}
-fn list_tiers(blocked) {
-    if len(blocked.program) == 0 { return [false] }
-    return [true,false]
+fn admissible_program(p,lesson) {
+    if not list_fits(p,lesson.rows) { return false }
+    return not rejected_behavior(lesson.blocked,"program",p)
 }
 fn list_compose(lib, lesson) {
     let choices = []
     let seen = []
-    for priority in list_tiers(lesson.blocked) {
-        for x in lib.maps {
-            for y in lib.updates {
-                if independent_lesson(x,y) {
-                    let p = list_program(x.list_stage.gate,x.list_stage.transform,y.list_stage.factor,lesson.kind)
-                    if list_priority(p,lesson.blocked) == priority and not has(seen,p) {
-                        seen = seen + [p]
-                        if not has(lesson.blocked.program,p) {
-                            if priority { priority_trial(lesson.blocked,p) }
-                            if list_fits(p,lesson.rows) { choices = choices + [{"program":p,"sources":[x,y]}] }
-                        }
-                    }
+    for x in lib.maps {
+        for y in lib.updates {
+            if independent_lesson(x,y) {
+                let p = list_program(x.list_stage.gate,x.list_stage.transform,y.list_stage.factor,lesson.kind)
+                if not has(seen,p) {
+                    seen = seen + [p]
+                    if admissible_program(p,lesson) { choices = choices + [{"program":p,"sources":[x,y]}] }
                 }
             }
         }
@@ -168,22 +154,17 @@ fn list_search(lesson, memo, target) {
     let signatures = []
     let tested = 0
     let first = 0
-    for priority in list_tiers(lesson.blocked) {
-        for g in list_gates() {
-            for op in list_maps() {
-                for k in factors {
-                    let p = list_program(g,op,k,lesson.kind)
-                    if list_priority(p,lesson.blocked) == priority and not has(lesson.blocked.program,p) {
-                        tested = tested + 1
-                        if priority { priority_trial(lesson.blocked,p) }
-                        if list_fits(p,lesson.rows) {
-                            if first == 0 { first = tested }
-                            let signature = list_signature(p,probes)
-                            if not has(signatures,signature) {
-                                signatures = signatures + [signature]
-                                fits = fits + [{"program":p,"signature":signature}]
-                            }
-                        }
+    for g in list_gates() {
+        for op in list_maps() {
+            for k in factors {
+                let p = list_program(g,op,k,lesson.kind)
+                tested = tested + 1
+                if admissible_program(p,lesson) {
+                    if first == 0 { first = tested }
+                    let signature = list_signature(p,probes)
+                    if not has(signatures,signature) {
+                        signatures = signatures + [signature]
+                        fits = fits + [{"program":p,"signature":signature}]
                     }
                 }
             }

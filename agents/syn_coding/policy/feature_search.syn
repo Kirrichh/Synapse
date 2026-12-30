@@ -1,33 +1,76 @@
-fn feature_search(lesson,memo,target) {
-    if lesson.strategy != "" { return investigate(lesson,memo,target) }
-    let rows = working_rows(lesson)
-    let terms = []
-    let source = {}
-    if lesson.scan {
-        let matches = verified_features(memo,target,rows,lesson.blocked)
-        if len(matches) == 0 { return lag_failure("NO_VERIFIED_FEATURE") }
-        if len(matches) > 1 { return feature_separate(lesson.rows,matches[0].terms,matches[1].terms,true) }
-        source = matches[0]
-        terms = source.terms
-    } else {
-        let space = feature_space()
-        let design = []
-        let labels = []
-        for row in rows {
-            design = design + [feature_row(space,row[0])]
-            labels = labels + [row[2]-row[1]]
+// Index the outputs of the rejected computation in feature coordinates.
+// This is an independent fit over controls, never over the task labels.
+// Recheck the full signature (including gates and seeds) before removal.
+fn feature_exclusions(blocked,space) {
+    if len(blocked.signatures) == 0 { return false }
+    let xs = behavior_controls()[0]
+    let columns = []
+    for f in space { columns = columns+[feature_trace([[1,f]],xs,0,true)] }
+    let basis = signed_basis(space,columns)
+    for signature in blocked.signatures {
+        let path = signature.paths[0]
+        if len(path) == len(xs) {
+            let pool = inventory(basis,path,3,false)
+            for block in pool.blocks {
+                for id in block[0] {
+                    let terms = decode_terms(pool,[id,block[1],block[2]])
+                    if not has(blocked.features,terms) and behavior_signature("features",terms,blocked.scan) == signature {
+                        blocked.features = blocked.features+[terms]
+                    }
+                }
+            }
         }
-        let fits = feature_fits(space,transpose(design),labels,lesson.blocked)
-        if len(fits) == 0 { return lag_failure("NO_FEATURE_FIT") }
-        if len(fits) > 1 { return feature_separate(lesson.rows,fits[0],fits[1],false) }
-        terms = fits[0]
-        assert feature_consistent(terms,rows,false), "feature search disagreement"
     }
-    let validation_result = validate_controls(lesson,terms,has(source,"parents"))
-    if validation_result.reason != "" { return validation_result }
-    let obs = {"kind":"feature_synthesis","terms":terms}
+    return true
+}
+// All admitted list.feature and list.composition operations are canonical
+// members of this grammar. Membership in memory is provenance, not another
+// vote. A scan contributes one equation per prefix, including its seed.
+fn feature_problem(lesson) {
+    let rows = working_rows(lesson)
+    let space = feature_space()
+    let labels = []
+    let columns = []
+    if lesson.scan {
+        labels = [0]
+        for row in rows {
+            if type(row[2]) != "list" or len(row[2]) != len(row[0]) { return {"reason":"INVALID_PREFIX_TRACE"} }
+            for y in row[2] { labels = labels+[y-row[1]] }
+        }
+        for f in space {
+            let column = [0]
+            for row in rows { column = column+feature_trace([[1,f]],row[0],0,true) }
+            columns = columns+[column]
+        }
+    } else {
+        let design = []
+        for row in rows {
+            labels = labels+[row[2]-row[1]]
+            design = design+[feature_row(space,row[0])]
+        }
+        columns = transpose(design)
+    }
+    feature_exclusions(lesson.blocked,space)
+    let basis = case_basis(signed_basis(space,columns),lesson.blocked)
+    return {"reason":"","space":space,"labels":labels,"basis":basis,"rows":rows}
+}
+fn feature_search(lesson,memo,target) {
+    return investigate(lesson,memo,target)
+}
+fn finish_feature(lesson,terms,source,coverage,guide) {
+    let stress = lesson.strategy != "" or has(source,"parents")
+    let checked = validate_controls(lesson,terms,stress)
+    if checked.reason == "NEED_EXPERIMENT" {
+        let pending = checked.observations[0]
+        pending.coverage = coverage
+        if len(guide) > 0 { pending.synthesis = guide }
+    }
+    if checked.reason != "" { return checked }
+    let obs = {"kind":"feature_synthesis","terms":terms,"coverage":coverage}
+    if len(guide) > 0 { obs.synthesis = guide }
     if lesson.scan {
         obs.kind = "feature_transfer"
+        assert source.terms == terms, "unverified transfer"
         if has(source,"parents") {
             obs.evidence_refs = source.parents + [source.source]
             return {"reason":"LOCAL_COMPOSITION_TRANSFER","observations":[obs],"features":terms,"keys":source.keys + [source.task]}

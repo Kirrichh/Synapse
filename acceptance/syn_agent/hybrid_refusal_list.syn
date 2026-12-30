@@ -29,7 +29,7 @@ let sample = failed.samples[2]
 assert sample.formula.value == {"gate":"odd","transform":"square","factor":2,"out":"list"}, "lost list program"
 assert sample.basis_keys == ["a"*64,"b"*64], "lost map or update"
 let retried = transition(case_input(combined+[[[3,2],1,[11]]],mode,failed,"d"))
-assert retried.action == "ABSTAIN" and retried.review.reason == "NO_LIST_COMPOSITION", "list repeat"
+assert retried.action == "ABSTAIN" and retried.review.reason == "REJECTED_SOLUTION", "list repeat"
 // A second update can combine with the same map. It must still be checked.
 let review = public_review()
 review.list_stage = {"schema":"list.stage/v1","gate":"all","transform":"raw","factor":-1}
@@ -37,5 +37,16 @@ let saved = remember_decision(failed,test_event("e"),[1,1,1,0,1,0,0,0],0,"SUBMIT
 let expanded = receive_feedback(saved,test_label("e"))
 let next = transition(case_input(combined,mode,expanded,"f"))
 assert next.action == "ABSTAIN", "shared map bypassed examples"
-assert next.review.observations[0].first_trial == list_program("odd","square",-1,"list"), "map not reused"
+assert next.review.observations[0].compatible and next.review.reason == "REJECTED_SOLUTION", "wrong reason"
+let changed = []
+for r in combined {
+    let v = r[1]
+    let path = []
+    for x in r[0] {
+        if x % 2 != 0 { v = x*x-v path = path+[v] }
+    }
+    changed = changed+[[r[0],r[1],path]]
+}
+let other = transition(case_input(changed,mode,expanded,"0"))
+assert other.action == "RETAIN_LOCAL" and other.review.formula.value == list_program("odd","square",-1,"list"), "map not reusable"
 print("list refusal passed")

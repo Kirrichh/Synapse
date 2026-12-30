@@ -1,5 +1,5 @@
 // Three live alternatives agree on the observations. The third teacher
-// shares a signed term with the rejected formula. Only order may change.
+// shares a signed term with the rejected formula. Their order must be independent of that overlap.
 let rows = []
 for xs in [[-1],[0],[1],feature_check()] {
     let y = 1
@@ -20,18 +20,18 @@ let second = [[-2,negative],[2,square]]
 let shared = [[1,raw],[1,square]]
 let mode = "verified feature operations"
 let parent = test_teach(test_memory(),"a",original)
-let memo = case_feedback(case_input(rows,mode,parent,"b"),"b",false)
+let memo = prior_transfer(case_input(rows,mode,parent,"b"),"b",original,"a"*64)
 memo = test_teach(memo,"c",first)
 memo = test_teach(memo,"d",second)
 memo = test_teach(memo,"e",shared)
 let request = case_input(rows,mode,memo,"f")
 let ordered = transition(request)
-assert ordered.review.reason == "NEED_EXPERIMENT", "priority is not a verdict"
+assert ordered.review.reason == "NEED_EXPERIMENT", "ambiguity was ignored"
 let q = ordered.review.observations[0]
-assert q.first == shared and q.second == first, "lost shared part or fallback"
+assert q.first == first and q.second == second, "shared part changed normal order"
 assert q.first_value != q.second_value, "question did not distinguish candidates"
-assert ordered.review.observations[1].first_trial == shared, "incorrect trial trace"
+assert q.coverage.local == 3, "lost a surviving teacher"
 let cold = forget_key(memo,"b"*64)
 let after_forget = transition(case_input(rows,mode,cold,"f"))
-assert after_forget.review.observations[0].first == original, "erased preference survived"
+assert after_forget.review.observations[0].first == original, "erased veto survived"
 print("refusal ordering passed")

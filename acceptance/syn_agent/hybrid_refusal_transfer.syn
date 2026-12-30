@@ -18,6 +18,7 @@ assert rejection.formula.value == parent.samples[0].list_stage.terms, "missing t
 let extended = rows+[[[3,-1,2],1,[7,7,11]]]
 let retry = transition(case_input(extended,mode,failed,"c"))
 assert retry.action == "ABSTAIN" and retry.candidate.diff_text == "", "failed transfer repeated"
+assert retry.review.reason == "REJECTED_SOLUTION", "failed transfer not explained"
 assert retry.review.observations[0].kind == "case_refusal", "missing refusal diagnostic"
 let other = case_input(extended,mode,failed,"d")
 other.task.statement = replace(other.task.statement,"output","progress")

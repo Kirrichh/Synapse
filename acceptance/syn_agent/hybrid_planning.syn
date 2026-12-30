@@ -20,8 +20,7 @@ let partial = [[[],0,0],[[],1,1],[opening,0,answer(opening,0,-2)]]
 let request = investigate({"strategy":"hybrid","rows":partial,"scan":false},parents,"c"*64)
 let probe = request.observations[0]
 print([probe.coverage,probe.design])
-assert probe.coverage.survivors > 3072 and probe.design.scope == "global_sample", "wrong panel"
-assert probe.design.measured == 1024 and probe.first_value != probe.second_value, "panel estimate"
-// Math and separation can nominate at most six distinct first moves.
-assert probe.design.forecast.predictive and probe.design.forecast.trials > 6, "unused future forecast"
+assert probe.coverage.survivors > 3072 and probe.design.scope == "witnesses", "budget fallback"
+assert probe.design.measured == 2 and probe.first_value != probe.second_value, "fallback estimate"
+assert probe.design.reason == "QUESTION_BUDGET" and probe.design.fits == probe.coverage.survivors, "hidden fallback"
 print("hybrid planning passed")

@@ -12,16 +12,30 @@ for xs in [[-1],[0],[1],feature_check()] {
 }
 let mode = "verified feature operations"
 let parent = test_teach(test_memory(),"a",[[1,[0,-1,"abs",1]]])
-let rejected = case_feedback(case_input(rows,mode,parent,"b"),"b",false)
+let start = transition(case_input(rows,mode,parent,"b"))
+assert start.review.reason == "NEED_EXPERIMENT" and start.candidate.diff_text == "", "premature transfer"
+let opening = start.review.observations[0]
+assert opening.coverage.survivors == 6796 and opening.coverage.local == 1, "restricted inventory"
+assert opening.design.scope == "witnesses" and opening.design.reason == "QUESTION_BUDGET", "unreported fallback"
+assert opening.a == [2] and opening.first_value == [2] and opening.second_value == [4], "uninformative question"
+let magnitude = parent.samples[0].list_stage.terms
+let rejected = prior_transfer(case_input(rows,mode,parent,"b"),"b",magnitude,"a"*64)
 let square = [[1,[0,0,"raw",1]]]
 let learned = test_teach(rejected,"c",square)
 let updated = rows+[[[-1,1],1,[2,3]]]
 let result = transition(case_input(updated,mode,learned,"d"))
-assert result.action == "RETAIN_LOCAL" and result.review.formula.value == square, "lost remaining operation"
-assert result.review.basis_keys == ["c"*64], "wrong provenance"
+assert result.action == "ABSTAIN" and result.review.reason == "NEED_EXPERIMENT", "unseen alternatives ignored"
+let q = result.review.observations[0]
+assert q.first == square and q.second != magnitude and q.coverage.survivors == 3736, "veto or teacher lost"
+let refusal = learned.samples[1].formula
 let compacted = compact_key(learned,"b"*64)
 check_memory(compacted,"hybrid")
-assert compacted.samples[1].formula == null and compacted.samples[1].label == -1, "compaction retained case"
+assert compacted.samples[1].formula != null, "compaction lost refusal"
+assert compacted.samples[1].formula.value == magnitude and compacted.samples[1].label == -1, "compaction changed refusal"
 let cold = transition(case_input(updated,mode,compacted,"e"))
-assert cold.action == "ABSTAIN" and cold.review.reason == "NEED_EXPERIMENT", "missing contrast"
+assert compacted.samples[1].formula == refusal and compacted.samples[1].formula.rows == rows, "lost examples"
+assert cold.action == result.action and cold.review == result.review and cold.candidate == result.candidate, "compaction changed decision"
+let erased = forget_key(compacted,"b"*64)
+let fresh = transition(case_input(updated,mode,erased,"f"))
+assert fresh.review.observations[0].coverage.survivors == 3737, "explicit erasure did not release refusal"
 print("alternative after rejection passed")

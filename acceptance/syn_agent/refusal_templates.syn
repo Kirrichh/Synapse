@@ -1,0 +1,37 @@
+fn polynomial_input(name,mode,swap,memo,id,extra) {
+    let lf = agent_input.lf
+    let text = "# syn-study "+name+lf+"# inputs: nonnegative"+lf
+    let points = [[0,0],[0,2],[1,0],[2,3],[3,1],[3,3],[1,2]]
+    if extra { points = points+[[2,1]] }
+    for p in points {
+        let a = p[0]
+        let b = p[1]
+        let y = a*a+b
+        if swap { y = b*b+a }
+        if mode == "transfer" { y = a*a*a*a+b }
+        text = text+"# case: "+str(a)+" "+str(b)+" "+str(y)+lf
+    }
+    text = text+"# end-study"+lf+"def "+name+"(a, b):"+lf+"    raise NotImplementedError"+lf+lf
+    let description = "polynomial examples using a, b, 1 and +, -, * at depth <= 2"
+    if mode == "transfer" { description = "verified polynomial templates with arguments at depth <= 1" }
+    let input = test_request("Implement "+name+" in src/calc.py from "+description+".",text,lf,agent_input.cr)
+    input.memory = memo
+    input.event.task_sha256 = id*64
+    input.event.invocation_id = id
+    return input
+}
+let one = case_feedback(polynomial_input("first","learn",false,test_memory(),"a",false),"a",true)
+let two = case_feedback(polynomial_input("second","learn",true,one,"b",false),"b",true)
+let bad = case_feedback(polynomial_input("unrelated","learn",false,two,"c",false),"c",false)
+assert bad.samples[0].pattern.tree == bad.samples[2].pattern.tree, "different template"
+let again = transition(polynomial_input("unrelated","learn",false,bad,"d",true))
+assert again.action == "ABSTAIN" and again.review.reason == "REJECTED_SOLUTION", "same polynomial repeated"
+let failed = case_feedback(polynomial_input("fourth","transfer",false,bad,"d",false),"d",false)
+let sample = failed.samples[3]
+assert sample.formula.kind == "polynomial" and len(sample.formula.value.grid) == 81, "missing template outputs"
+assert len(sample.formula.value.expression) > 0 and sample.basis_keys == ["a"*64,"b"*64], "unbound template"
+let blocked = transition(polynomial_input("fourth","transfer",false,failed,"e",true))
+assert blocked.review.reason == "REJECTED_SOLUTION" and blocked.candidate.diff_text == "", "repeated template transfer"
+let fresh = transition(polynomial_input("another","transfer",false,failed,"f",true))
+assert fresh.action == "RETAIN_LOCAL" and fresh.review.formula.value.grid == sample.formula.value.grid, "unrelated template lost"
+print("local polynomial refusals passed")

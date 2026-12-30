@@ -20,7 +20,7 @@ fn plan_list(input, material, empty, memo, lf) {
                 let p = result.program
                 if p.gate == "all" and p.factor == 1 and has(["raw","negative","double"],p.transform) { expand = true }
             }
-            if expand { result = lag_infer(lesson.rows,result) }
+            if expand { result = lag_infer(lesson.rows,result,lesson.blocked) }
             if not lesson.infer and result.reason == "NO_LIST_FIT" and lesson.name != "abs" {
                 let found = feature_search(lesson,memo,input.event.task_sha256)
                 if found.reason != "NO_FEATURE_FIT" { result = found }
@@ -30,21 +30,22 @@ fn plan_list(input, material, empty, memo, lf) {
     let review = public_review()
     review.observations = result.observations
     let blocked = lesson.blocked
-    let refusals = len(blocked.features)+len(blocked.lag)+len(blocked.program)
+    let refusals = len(blocked.signatures)
     if refusals > 0 {
-        review.observations = review.observations + [{"kind":"case_refusal","applicable":refusals,"builder":list_builder(),"first_trial":blocked.first_trial,"priority_trials":blocked.priority_trials}]
+        review.observations = review.observations + [{"kind":"case_refusal","applicable":refusals,"compatible":blocked.hit,"search_reason":result.reason,"builder":list_builder()}]
     }
     if not has(result,"program") and not has(result,"lag") and not has(result,"features") {
         empty.reason = result.reason
+        if blocked.hit and has(["NO_LIST_FIT","NO_LIST_COMPOSITION","NO_VERIFIED_LAG_MATCH","NO_FEATURE_FIT","NO_GLOBAL_FIT","NO_PARAMETER_FIT","NO_COMPOSITION_FIT"],result.reason) { empty.reason = "REJECTED_SOLUTION" }
         review.action = "ABSTAIN"
         empty.review = review
         return empty
     }
     let formula = decision_formula(lesson,input.task.statement,result)
-    if has(lesson.blocked[formula.kind],formula.value) {
+    if rejected_behavior(blocked,formula.kind,formula.value) {
         review.action = "ABSTAIN"
         empty.review = review
-        empty.reason = "FORMULA_REJECTED"
+        empty.reason = "REJECTED_SOLUTION"
         return empty
     }
     review.formula = formula
@@ -79,13 +80,18 @@ fn plan_study(input, materials, paths, task_terms, empty, memo) {
                         return empty
                     }
                     let result = {}
+                    let blocked = polynomial_refusals(memo,lesson,input.task.statement)
                     if has(lesson,"compose") {
                         if lesson.hierarchy {
-                            result = hierarchical_search(lesson.examples,memo,input.event.task_sha256)
+                            result = hierarchical_search(lesson.examples,memo,input.event.task_sha256,blocked)
                         } else {
-                            if lesson.broad { result = wide_search(lesson.examples) } else { result = poly_compose(lesson.examples,memo) }
+                            if lesson.broad { result = wide_search(lesson.examples,blocked) } else { result = poly_compose(lesson.examples,memo,blocked) }
                         }
-                    } else { result = poly_search(lesson.examples) }
+                    } else { result = poly_search(lesson.examples,blocked) }
+                    if blocked.hit {
+                        result.observations = result.observations+[{"kind":"case_refusal","applicable":len(blocked.grids),"builder":polynomial_builder(),"search_reason":result.reason}]
+                        if has(["NO_COMPOSITION_FIT","NO_POLYNOMIAL_FIT","NO_WIDE_FIT","NO_HIERARCHICAL_FIT"],result.reason) { result.reason = "REJECTED_SOLUTION" }
+                    }
                     if not has(result,"expression") {
                         empty.reason = result.reason
                         let rejection = public_review()
@@ -96,6 +102,7 @@ fn plan_study(input, materials, paths, task_terms, empty, memo) {
                     }
                     let review = public_review()
                     review.observations = result.observations
+                    review.formula = polynomial_case(lesson,input.task.statement,result)
                     if has(result,"keys") {
                         review.basis_keys = result.keys
                         if has(result,"recipe") { review.recipe = result.recipe }

@@ -104,7 +104,7 @@ fn partial_probe(terms, start) {
     }
     return {"reason":"WIDE_SEARCH_LIMIT","observations":[]}
 }
-fn wide_fits(examples, pool) {
+fn wide_fits(examples, pool, blocked) {
     let pivot = 0
     for i in range(len(examples)) {
         if abs(examples[i][2]) > abs(examples[pivot][2]) { pivot = i }
@@ -129,10 +129,12 @@ fn wide_fits(examples, pool) {
                     let candidate = join_term(op,left,right)
                     if op == "*" and left.code == "1" { candidate.code = right.code }
                     if op == "*" and right.code == "1" { candidate.code = left.code }
-                    order = order + [[candidate.values,len(candidate.code),len(terms)]]
-                    terms = terms + [candidate]
-                    // Never accept a singleton on a truncated search.
-                    if len(terms) >= 2048 { return {"complete":false,"refusal":partial_probe(terms,len(examples))} }
+                    if not refused_polynomial(blocked,candidate.values) {
+                        order = order + [[candidate.values,len(candidate.code),len(terms)]]
+                        terms = terms + [candidate]
+                        // Never accept a singleton on a truncated search.
+                        if len(terms) >= 2048 { return {"complete":false,"refusal":partial_probe(terms,len(examples))} }
+                    }
                 }
             }
         }
@@ -147,8 +149,8 @@ fn wide_fits(examples, pool) {
     }
     return {"complete":true,"fits":fits}
 }
-fn challenge(examples, points, pool, preferred) {
-    let search = wide_fits(examples,pool)
+fn challenge(examples, points, pool, preferred, blocked) {
+    let search = wide_fits(examples,pool,blocked)
     if not search.complete { return search.refusal }
     let fits = search.fits
     if len(fits) == 0 { return {"reason":"NO_WIDE_FIT","observations":[]} }
@@ -157,7 +159,7 @@ fn challenge(examples, points, pool, preferred) {
     if len(fits) == 1 {
         assert first.values == fits[0].term.values, "narrow solution outside full grammar"
         let proof = {"kind":"depth_three_unique","intermediates":len(pool),"expression":first.code}
-        return {"reason":"LOCAL_WIDE_SYNTHESIS","expression":first.code,"observations":[proof],"pattern":{}}
+        return {"reason":"LOCAL_WIDE_SYNTHESIS","expression":first.code,"values":first.values,"observations":[proof],"pattern":{}}
     }
     let result = next_probe(fits,points,len(examples))
     // Preserve a concrete conflicting pair even when the input or
@@ -183,8 +185,8 @@ fn challenge(examples, points, pool, preferred) {
     result.observations = result.observations + [best]
     return result
 }
-fn wide_search(examples) {
+fn wide_search(examples,blocked) {
     let points = search_points(examples)
     let catalogue = depth_two(poly_terms(points))
-    return challenge(examples,points,catalogue.pool,{})
+    return challenge(examples,points,catalogue.pool,{},blocked)
 }

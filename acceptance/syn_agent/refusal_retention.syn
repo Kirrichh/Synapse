@@ -1,0 +1,35 @@
+// Eviction after 70 unrelated submissions and decision-bound observations.
+let rows = []
+for xs in [[-2,0,3,-1],[2,4,0],[-3,1,2],[1,1,-1],[1,0,-1,2,1],[0,1,2,-2,0,0,1],[0,0,-2,1,1],[-1,-1,2,0,1,-1],feature_check()] {
+    let y = 1
+    for x in xs { y = y+x*x }
+    rows = rows+[[xs,1,y]]
+}
+let mode = "signed list examples"
+let memo = case_feedback(case_input(rows,mode,test_memory(),"a"),"a",false)
+let reason = memo.samples[0].formula
+for i in range(70) {
+    let ev = test_event("c")
+    ev.invocation_id = "accepted"+str(i)
+    let id = str(i+10)
+    ev.task_sha256 = id*32
+    ev.proposal_sha256 = ev.task_sha256
+    memo = remember_decision(memo,ev,[1,1,1,0,1,0,0,0],0,"SUBMIT",public_review())
+    let evidence = test_label("c")
+    evidence.task = ev.task_sha256
+    evidence.proposal = ev.proposal_sha256
+    evidence.source = ev.task_sha256
+    evidence.decision = ev.invocation_id+":0"
+    memo = receive_feedback(memo,evidence)
+}
+assert len(memo.samples) == 71, "missing feedback"
+check_memory(memo,"hybrid")
+assert len(memo.episodes) == 64 and memo.episodes[0].id == "accepted6:0", "eviction not exercised"
+assert memo.samples[0].formula == reason and memo.traces[0].verified_failure, "eviction lost refusal"
+let retry = transition(case_input(rows,mode,memo,"b"))
+assert retry.action == "ABSTAIN" and retry.review.reason == "REJECTED_SOLUTION", "repeat after eviction"
+let task = "a"*64
+let erased = forget_key(memo,task)
+check_memory(erased,"hybrid")
+assert transition(case_input(rows,mode,erased,"d")).action == "RETAIN_LOCAL", "FORGET did not release refusal"
+print("refusal after 70 confirmed decisions passed")

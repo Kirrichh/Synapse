@@ -87,3 +87,20 @@ fn case_feedback(input,id,accepted) {
     check_memory(learned,"hybrid")
     return learned
 }
+
+// Import a previous release's failed transfer. Today's policy must ask on
+// those same inputs, so it cannot produce this historical decision itself.
+fn prior_transfer(input,id,terms,key) {
+    let lesson = list_lesson(input.sources[0].text,input.task.statement,input.sources[0].path,input.text_format.line_feed)
+    let review = public_review()
+    review.formula = decision_formula(lesson,input.task.statement,{"features":terms})
+    review.basis_keys = [key]
+    let pending = remember_decision(input.memory,test_event(id),[1,1,1,0,1,0,0,0],0,"SUBMIT",review)
+    let label = test_label(id)
+    label.terminal = "FAILED"
+    label.oracle = false
+    label.c1 = "GOLD_ORACLE_UNRESOLVED"
+    let memo = receive_feedback(pending,label)
+    check_memory(memo,"hybrid")
+    return memo
+}

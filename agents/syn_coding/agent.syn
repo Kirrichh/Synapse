@@ -308,10 +308,10 @@ fn compact_key(memo, key) {
         } else { episodes = episodes + [episode] }
     }
     if not removed { return memo }
-    // Keep training labels but erase the detailed case with its episode.
+    // A negative case is a live constraint until FORGET, even without its episode.
     for sample in memo.samples {
         if depends_on(sample,key) {
-            if has(sample,"formula") { sample.formula = null }
+            if sample.label > 0 and has(sample,"formula") { sample.formula = null }
             if sample.label == 1 { success = true } else { failure = true }
         }
     }
@@ -482,7 +482,7 @@ fn remember_decision(memo, event, vector, estimate, status, review) {
         if len(memo.episodes) < 64 or i > 0 { kept = kept + [episode] } else {
             memo.clock = memo.clock + 1
             for s in memo.samples {
-                if s.source == episode.source and has(s,"formula") { s.formula = null }
+                if s.source == episode.source and s.label > 0 and has(s,"formula") { s.formula = null }
             }
             memo = retain_effect(memo,episode.task,episode.outcome == "VERIFIED_SUCCESS",episode.outcome == "VERIFIED_FAILURE",episode.outcome == "PROPOSED")
         }
@@ -490,7 +490,7 @@ fn remember_decision(memo, event, vector, estimate, status, review) {
     }
     memo.clock = memo.clock + 1
     let episode = {"id":identity,"task":event.task_sha256,"proposal":event.proposal_sha256, "features":vector,"score":estimate,"decision":status,"outcome":"PROPOSED","source":"","tick":memo.clock, "procedure":review.procedure,"contract":review.contract,"fact_key":review.fact_key,"fact_id":review.fact_id}
-    // Upgrade only when a list decision has complete case information.
+    // Upgrade only when a decision has complete case information.
     // Earlier observations still protect exact task/proposal repeats.
     if has(review,"formula") {
         memo.schema = "syn-agent.memory/v4"
@@ -1417,40 +1417,84 @@ fn check_pattern(record) {
     assert compound and seen == [0,1], "two independent slots required"
     return true
 }
+// Store data only. The expression is an audit field, never evaluated.
+// Search already computes a separating grid after the training rows.
+fn polynomial_builder() { return "polynomial.patch/v1" }
+fn polynomial_grid(values,start) {
+    let grid = []
+    for i in range(start,len(values)) { grid = grid+[values[i]] }
+    return grid
+}
+fn polynomial_case(lesson,statement,result) {
+    let v = {"expression":result.expression,"grid":polynomial_grid(result.values,len(lesson.examples))}
+    return {"builder":polynomial_builder(),"kind":"polynomial","name":lesson.name,"statement":statement,"rows":lesson.examples,"value":v}
+}
+fn check_polynomial_case(row) {
+    let f = row.formula
+    assert row.procedure == "public" and not has(row,"list_stage") and not has(row,"composition") and not has(row,"rule"), "polynomial ownership"
+    assert len(f) == 6 and type(f.builder) == "str" and len(f.builder) > 0 and len(f.builder) <= 64, "polynomial version"
+    assert type(f.name) == "str" and len(f.name) >= 3 and len(f.name) <= 64 and type(f.statement) == "str" and starts_with(f.statement,"Implement " + f.name + " in "), "polynomial case"
+    assert type(f.rows) == "list" and len(f.rows) >= 3 and len(f.rows) <= 8, "polynomial examples"
+    let seen = []
+    for r in f.rows {
+        assert type(r) == "list" and len(r) == 3 and not has(seen,[r[0],r[1]]), "polynomial row"
+        for n in r { assert type(n) == "int" and abs(n) <= 256, "polynomial example value" }
+        seen = seen+[[r[0],r[1]]]
+    }
+    let v = f.value
+    assert type(v) == "dict" and len(v) == 2 and type(v.expression) == "str" and len(v.expression) > 0 and len(v.expression) <= 128, "polynomial expression"
+    let size = 81
+    if ends_with(f.statement,"at depth <= 2.") { size = 25 }
+    assert type(v.grid) == "list" and len(v.grid) == size, "polynomial witnesses"
+    for y in v.grid { assert type(y) == "int", "polynomial output" }
+    return true
+}
+fn polynomial_refusals(memo,lesson,statement) {
+    let grids = []
+    for s in memo.samples {
+        if s.label < 0 and has(s,"formula") {
+            let f = s.formula
+            if matches_case(f,lesson.name,statement,lesson.examples) {
+                if f.kind == "polynomial" and not has(grids,f.value.grid) { grids = grids+[f.value.grid] }
+            }
+        }
+    }
+    return {"grids":grids,"start":len(lesson.examples),"hit":false}
+}
+fn refused_polynomial(blocked,values) {
+    if len(blocked.grids) == 0 { return false }
+    if not has(blocked.grids,polynomial_grid(values,blocked.start)) { return false }
+    blocked.hit = true
+    return true
+}
 // Derive the library from retained evidence. No cached skill can survive
 // forgetting, evade a negative label or become its own training example.
 fn poly_library(memo) {
     let groups = []
     for sample in memo.samples {
-        if has(sample,"pattern") {
+        if has(sample,"pattern") and live_lesson(sample,memo) {
             let group = {}
             for entry in groups {
                 if entry.tree == sample.pattern.tree { group = entry }
             }
             if len(group) == 0 {
-                group = {"tree":sample.pattern.tree,"blocked":false,"support":[]}
+                group = {"tree":sample.pattern.tree,"support":[]}
                 groups = groups + [group]
-            }
-            if sample.label < 0 { group.blocked = true }
-            for trace in memo.traces {
-                if trace.key == sample.task { group.blocked = true }
             }
             group.support = group.support + [sample]
         }
     }
     let library = []
     for group in groups {
-        if not group.blocked {
-            let selected = {}
-            for x in group.support {
-                for y in group.support {
-                    if x.pattern.first == "a" and y.pattern.first == "b" and x.task != y.task and x.proposal != y.proposal and x.source != y.source {
-                        selected = {"tree":group.tree,"keys":[x.task,y.task],"refs":[x.source,y.source]}
-                    }
+        let selected = {}
+        for x in group.support {
+            for y in group.support {
+                if x.pattern.first == "a" and y.pattern.first == "b" and x.task != y.task and x.proposal != y.proposal and x.source != y.source {
+                    selected = {"tree":group.tree,"keys":[x.task,y.task],"refs":[x.source,y.source]}
                 }
             }
-            if len(selected) > 0 { library = library + [selected] }
         }
+        if len(selected) > 0 { library = library + [selected] }
     }
     return library
 }
@@ -1460,7 +1504,7 @@ fn poly_branch(node, arguments) {
     let y = arguments[node[2]]
     return {"code":"(" + x.code + " " + node[0] + " " + y.code + ")","values":poly_vector(node[0],x.values,y.values)}
 }
-fn poly_compose(examples, memo) {
+fn poly_compose(examples, memo, blocked) {
     let library = poly_library(memo)
     if len(library) == 0 { return {"reason":"NO_VERIFIED_PATTERN","observations":[]} }
     if len(library) > 4 { return {"reason":"PATTERN_SEARCH_LIMIT","observations":[]} }
@@ -1483,14 +1527,16 @@ fn poly_compose(examples, memo) {
                 let right = poly_branch(tree[2],arguments)
                 if poly_matches(tree[0],left.values,right.values,examples) {
                     let values = poly_vector(tree[0],left.values,right.values)
-                    let code = "(" + left.code + " " + tree[0] + " " + right.code + ")"
-                    if best != "" and values != signature {
-                        return poly_disagreement(points,best,code,signature,values)
-                    }
-                    if best == "" or len(code) < len(best) {
-                        best = code
-                        signature = values
-                        chosen = skill
+                    if not refused_polynomial(blocked,values) {
+                        let code = "(" + left.code + " " + tree[0] + " " + right.code + ")"
+                        if best != "" and values != signature {
+                            return poly_disagreement(points,best,code,signature,values)
+                        }
+                        if best == "" or len(code) < len(best) {
+                            best = code
+                            signature = values
+                            chosen = skill
+                        }
                     }
                 }
             }
@@ -1498,7 +1544,7 @@ fn poly_compose(examples, memo) {
     }
     if best == "" { return {"reason":"NO_COMPOSITION_FIT","observations":[]} }
     let evidence = {"kind":"verified_composition","tree":chosen.tree,"expression":best,"evidence_refs":chosen.refs}
-    return {"reason":"LOCAL_POLYNOMIAL_COMPOSITION","expression":best,"keys":chosen.keys,"observations":[evidence]}
+    return {"reason":"LOCAL_POLYNOMIAL_COMPOSITION","expression":best,"values":signature,"keys":chosen.keys,"observations":[evidence]}
 }
 // Abstract a proper subtree by local first use. Equal slots stay tied.
 // A root and its sibling are context, not part of the shared operation.
@@ -1636,7 +1682,7 @@ fn partial_probe(terms, start) {
     }
     return {"reason":"WIDE_SEARCH_LIMIT","observations":[]}
 }
-fn wide_fits(examples, pool) {
+fn wide_fits(examples, pool, blocked) {
     let pivot = 0
     for i in range(len(examples)) {
         if abs(examples[i][2]) > abs(examples[pivot][2]) { pivot = i }
@@ -1661,10 +1707,12 @@ fn wide_fits(examples, pool) {
                     let candidate = join_term(op,left,right)
                     if op == "*" and left.code == "1" { candidate.code = right.code }
                     if op == "*" and right.code == "1" { candidate.code = left.code }
-                    order = order + [[candidate.values,len(candidate.code),len(terms)]]
-                    terms = terms + [candidate]
-                    // Never accept a singleton on a truncated search.
-                    if len(terms) >= 2048 { return {"complete":false,"refusal":partial_probe(terms,len(examples))} }
+                    if not refused_polynomial(blocked,candidate.values) {
+                        order = order + [[candidate.values,len(candidate.code),len(terms)]]
+                        terms = terms + [candidate]
+                        // Never accept a singleton on a truncated search.
+                        if len(terms) >= 2048 { return {"complete":false,"refusal":partial_probe(terms,len(examples))} }
+                    }
                 }
             }
         }
@@ -1679,8 +1727,8 @@ fn wide_fits(examples, pool) {
     }
     return {"complete":true,"fits":fits}
 }
-fn challenge(examples, points, pool, preferred) {
-    let search = wide_fits(examples,pool)
+fn challenge(examples, points, pool, preferred, blocked) {
+    let search = wide_fits(examples,pool,blocked)
     if not search.complete { return search.refusal }
     let fits = search.fits
     if len(fits) == 0 { return {"reason":"NO_WIDE_FIT","observations":[]} }
@@ -1689,7 +1737,7 @@ fn challenge(examples, points, pool, preferred) {
     if len(fits) == 1 {
         assert first.values == fits[0].term.values, "narrow solution outside full grammar"
         let proof = {"kind":"depth_three_unique","intermediates":len(pool),"expression":first.code}
-        return {"reason":"LOCAL_WIDE_SYNTHESIS","expression":first.code,"observations":[proof],"pattern":{}}
+        return {"reason":"LOCAL_WIDE_SYNTHESIS","expression":first.code,"values":first.values,"observations":[proof],"pattern":{}}
     }
     let result = next_probe(fits,points,len(examples))
     // Preserve a concrete conflicting pair even when the input or
@@ -1715,43 +1763,40 @@ fn challenge(examples, points, pool, preferred) {
     result.observations = result.observations + [best]
     return result
 }
-fn wide_search(examples) {
+fn wide_search(examples,blocked) {
     let points = search_points(examples)
     let catalogue = depth_two(poly_terms(points))
-    return challenge(examples,points,catalogue.pool,{})
+    return challenge(examples,points,catalogue.pool,{},blocked)
 }
 
 // policy/recipes.syn
 fn shared_library(memo, terms, structures) {
     let groups = []
     for row in memo.samples {
-        if has(row,"pattern") {
+        if has(row,"pattern") and live_lesson(row,memo) {
             let tree = row.pattern.tree
             for node in semantic_nodes(tree,terms,structures) {
                 let group = {}
                 for g in groups { if g.node == node { group = g } }
                 if len(group) == 0 {
-                    group = {"node":node,"rows":[],"blocked":false}
+                    group = {"node":node,"rows":[]}
                     groups = groups + [group]
                 }
-                if row.label < 0 { group.blocked = true }
-                if live_lesson(row,memo) { group.rows = group.rows + [row] }
+                group.rows = group.rows + [row]
             }
         }
     }
     let fragments = []
     for g in groups {
-        if not g.blocked {
-            let pair = []
-            for x in g.rows {
-                for y in g.rows {
-                    if len(pair) == 0 and x.pattern.tree[0] != y.pattern.tree[0] and independent_lesson(x,y) {
-                        pair = [x,y]
-                    }
+        let pair = []
+        for x in g.rows {
+            for y in g.rows {
+                if len(pair) == 0 and x.pattern.tree[0] != y.pattern.tree[0] and independent_lesson(x,y) {
+                    pair = [x,y]
                 }
             }
-            if len(pair) > 0 { fragments = fragments + [{"node":g.node,"pair":pair,"rows":g.rows}] }
         }
+        if len(pair) > 0 { fragments = fragments + [{"node":g.node,"pair":pair,"rows":g.rows}] }
     }
     return fragments
 }
@@ -1769,12 +1814,6 @@ fn recipe_parents(skill, row) {
     }
     if not independent_lesson(parents[0],parents[1]) or parents[0].pattern.tree[0] == parents[1].pattern.tree[0] { return [] }
     return parents
-}
-fn recipe_veto(memo, recipe) {
-    for s in memo.samples {
-        if has(s,"recipe") and s.recipe == recipe and s.label < 0 { return true }
-    }
-    return false
 }
 fn join_term(op, left, right) {
     return {"code":"(" + left.code + " " + op + " " + right.code + ")","values":poly_vector(op,left.values,right.values)}
@@ -1794,16 +1833,14 @@ fn keep_fit(fits, term, examples, recipe, layer, sources) {
     for fit in fits { if term.values == fit.term.values { return fits } }
     return fits + [{"term":term,"recipe":recipe,"layer":layer,"sources":sources}]
 }
-fn explore_recipes(skill, fits, args, examples, memo) {
+fn explore_recipes(skill, fits, args, examples) {
     for op in ["+","-","*"] {
         for arg in [0,1] {
             if arg == 1 or has(skill.node,1) {
                 for reverse in [false,true] {
                     if not reverse or op == "-" {
                         let r = {"schema":"poly.recipe/v1","fragment":skill.node,"op":op,"arg":arg,"reverse":reverse}
-                        if not recipe_veto(memo,r) {
-                            fits = keep_fit(fits,apply_recipe(r,args),examples,r,"combine",skill.pair)
-                        }
+                        fits = keep_fit(fits,apply_recipe(r,args),examples,r,"combine",skill.pair)
                     }
                 }
             }
@@ -1864,7 +1901,7 @@ fn next_probe(fits, points, start) {
     if len(best) == 0 { return {"reason":"NO_SAFE_EXPERIMENT","observations":[]} }
     return {"reason":"NEED_EXPERIMENT","observations":[best]}
 }
-fn hierarchical_search(examples, memo, target) {
+fn hierarchical_search(examples, memo, target, blocked) {
     let points = search_points(examples)
     let terms = poly_terms(points)
     let catalogue = depth_two(terms)
@@ -1874,11 +1911,11 @@ fn hierarchical_search(examples, memo, target) {
     let orders = [[terms[0],terms[1],terms[2]],[terms[1],terms[0],terms[2]]]
     let fits = []
     for skill in skills {
-        for args in orders { fits = explore_recipes(skill,fits,args,examples,memo) }
+        for args in orders { fits = explore_recipes(skill,fits,args,examples) }
     }
     let expanded = []
     for row in memo.samples {
-        if has(row,"recipe") and live_lesson(row,memo) and row.task != target and not has(expanded,row.recipe) and not recipe_veto(memo,row.recipe) {
+        if has(row,"recipe") and live_lesson(row,memo) and row.task != target and not has(expanded,row.recipe) {
             for skill in skills {
                 if skill.node == row.recipe.fragment {
                     let parents = recipe_parents(skill,row)
@@ -1891,10 +1928,15 @@ fn hierarchical_search(examples, memo, target) {
             }
         }
     }
+    let available = []
+    for fit in fits {
+        if not refused_polynomial(blocked,fit.term.values) { available = available+[fit] }
+    }
+    fits = available
     if len(fits) == 0 { return {"reason":"NO_HIERARCHICAL_FIT","observations":[]} }
     if len(fits) > 1 { return next_probe(fits,points,len(examples)) }
     let chosen = fits[0]
-    let audit = challenge(examples,points,catalogue.pool,chosen.term)
+    let audit = challenge(examples,points,catalogue.pool,chosen.term,blocked)
     if not has(audit,"expression") { return audit }
     let keys = []
     let refs = []
@@ -1904,11 +1946,11 @@ fn hierarchical_search(examples, memo, target) {
         refs = refs + [s.source]
     }
     let evidence = {"kind":"verified_hierarchy","recipe":chosen.recipe,"layer":chosen.layer,"expression":chosen.term.code,"evidence_refs":refs}
-    let result = {"reason":"LOCAL_HIERARCHICAL_SYNTHESIS","expression":chosen.term.code,"keys":keys,"observations":[evidence] + audit.observations}
+    let result = {"reason":"LOCAL_HIERARCHICAL_SYNTHESIS","expression":chosen.term.code,"values":chosen.term.values,"keys":keys,"observations":[evidence] + audit.observations}
     if chosen.layer == "combine" { result.recipe = chosen.recipe }
     return result
 }
-fn poly_search(examples) {
+fn poly_search(examples,blocked) {
     // All candidates have degree at most four in each variable. Two different
     // such polynomials must disagree on the 5 x 5 grid by the root bound,
     // applied to each variable in turn. No target labels are inferred here.
@@ -1929,17 +1971,19 @@ fn poly_search(examples) {
                 if op == "-" or left.code <= right.code {
                     if poly_matches(op,left.values,right.values,examples) {
                         let values = poly_vector(op,left.values,right.values)
-                        let code = "(" + left.code + " " + op + " " + right.code + ")"
-                        if op == "*" and left.code == "1" { code = right.code }
-                        if op == "*" and right.code == "1" { code = left.code }
-                        if matches > 0 and values != signature {
-                            return poly_disagreement(points,best,code,signature,values)
-                        }
-                        matches = matches + 1
-                        if best == "" or len(code) < len(best) {
-                            best = code
-                            signature = values
-                            pattern = poly_pattern(op,left.node,right.node,code)
+                        if not refused_polynomial(blocked,values) {
+                            let code = "(" + left.code + " " + op + " " + right.code + ")"
+                            if op == "*" and left.code == "1" { code = right.code }
+                            if op == "*" and right.code == "1" { code = left.code }
+                            if matches > 0 and values != signature {
+                                return poly_disagreement(points,best,code,signature,values)
+                            }
+                            matches = matches + 1
+                            if best == "" or len(code) < len(best) {
+                                best = code
+                                signature = values
+                                pattern = poly_pattern(op,left.node,right.node,code)
+                            }
                         }
                     }
                 }
@@ -1948,7 +1992,7 @@ fn poly_search(examples) {
     }
     if matches == 0 { return {"reason":"NO_POLYNOMIAL_FIT","observations":[]} }
     let evidence = {"kind":"polynomial_fit","examples":len(examples),"terms":len(terms),"matches":matches,"expression":best}
-    return {"reason":"LOCAL_POLYNOMIAL_SYNTHESIS","observations":[evidence],"expression":best,"pattern":pattern}
+    return {"reason":"LOCAL_POLYNOMIAL_SYNTHESIS","observations":[evidence],"expression":best,"values":signature,"pattern":pattern}
 }
 fn study_patch(material, name, body, lf, empty, review, reason) {
     let path = material.path
@@ -2002,6 +2046,7 @@ fn decision_formula(lesson,statement,result) {
 }
 fn check_formula(row) {
     let f = row.formula
+    if type(f) == "dict" and has(f,"kind") and f.kind == "polynomial" { return check_polynomial_case(row) }
     assert row.procedure == "public" and not has(row,"rule") and not has(row,"recipe") and not has(row,"pattern"), "list formula ownership"
     assert type(f) == "dict" and len(f) == 6 and type(f.builder) == "str" and len(f.builder) > 0 and len(f.builder) <= 64, "formula version"
     assert type(f.name) == "str" and len(f.name) >= 3 and len(f.name) <= 64 and type(f.statement) == "str" and starts_with(f.statement,"Implement " + f.name + " in "), "formula case"
@@ -2042,21 +2087,74 @@ fn check_formula(row) {
 // a set so reordering or adding a row cannot revive a failed candidate.
 fn matches_case(f,name,statement,rows) {
     if f == null { return false }
-    if f.builder != list_builder() or f.name != name or f.statement != statement { return false }
+    let builder = list_builder()
+    if f.kind == "polynomial" { builder = polynomial_builder() }
+    if f.builder != builder or f.name != name or f.statement != statement { return false }
     for r in f.rows { if not has(rows,r) { return false } }
     return true
 }
+// Compare values on independent controls. The one-element inputs cover
+// every gate and both initial states. Longer inputs exercise all lags,
+// differences, products and strides. Include every prefix, not just totals.
+fn behavior_controls() {
+    return [[-3,0,1,2,-1,0,2,1,-1,3,4,-2,-2,0,2,-3],[2,1,-4,-1,-1,2,-3,3,0,-2,1,2,0,1,0,4],[-1,0,0,0,0,0,0,0]]
+}
+fn behavior_path(kind,v,xs,seed) {
+    if kind == "features" { return feature_trace(v,xs,seed,true) }
+    if kind == "lag" { return lag_trace(v[0],v[1],xs,seed) }
+    if v.out == "list" { return list_run(v,xs,seed) }
+    let path = []
+    let prefix = []
+    for x in xs {
+        prefix = prefix+[x]
+        path = path+[list_run(v,prefix,seed)]
+    }
+    return path
+}
+fn behavior_signature(kind,v,scan) {
+    let values = []
+    let probes = list_witnesses()
+    if kind == "program" { values = list_signature(v,probes) } else {
+        for p in probes {
+            let y = behavior_path(kind,v,p[0],p[1])
+            if scan { values = values+[y] } else { values = values+[y[0]] }
+        }
+    }
+    let paths = []
+    for xs in behavior_controls() { paths = paths+[behavior_path(kind,v,xs,0)] }
+    return {"singles":values,"paths":paths}
+}
+fn rejected_behavior(blocked,kind,v) {
+    if len(blocked.signatures) == 0 { return false }
+    if has(blocked[kind],v) { return true }
+    return has(blocked.signatures,behavior_signature(kind,v,blocked.scan))
+}
+fn fits_case(f,scan,rows) {
+    if f.kind == "program" { return list_fits(f.value,rows) }
+    if f.kind == "features" { return feature_consistent(f.value,rows,scan) }
+    for r in rows {
+        let path = behavior_path(f.kind,f.value,r[0],r[1])
+        if scan {
+            if path != r[2] { return false }
+        } else {
+            let y = r[1]
+            if len(path) > 0 { y = path[len(path)-1] }
+            if y != r[2] { return false }
+        }
+    }
+    return true
+}
 fn refused_formulas(memo,lesson,statement) {
-    let blocked = {"features":[],"lag":[],"program":[],"parts":[],"first_trial":[],"priority_trials":0}
+    let blocked = {"signatures":[],"hit":false,"scan":type(lesson.rows[0][2]) == "list","features":[],"lag":[],"program":[]}
     for s in memo.samples {
         if s.label < 0 and has(s,"formula") {
             let f = s.formula
             if matches_case(f,lesson.name,statement,lesson.rows) {
+                let signature = behavior_signature(f.kind,f.value,blocked.scan)
+                if not has(blocked.signatures,signature) { blocked.signatures = blocked.signatures+[signature] }
+                if fits_case(f,blocked.scan,lesson.rows) { blocked.hit = true }
                 if f.kind == "features" {
                     blocked.features = blocked.features + [f.value]
-                    for term in f.value {
-                        if not has(blocked.parts,term) { blocked.parts = blocked.parts+[term] }
-                    }
                 }
                 if f.kind == "lag" { blocked.lag = blocked.lag + [f.value] }
                 if f.kind == "program" { blocked.program = blocked.program + [f.value] }
@@ -2064,16 +2162,6 @@ fn refused_formulas(memo,lesson,statement) {
         }
     }
     return blocked
-}
-// Search diagnostics are per transition. These parts never enter the
-// verified library, training labels or authority to submit a patch.
-fn priority_trial(blocked,choice) {
-    if blocked.priority_trials == 0 { blocked.first_trial = choice }
-    blocked.priority_trials = blocked.priority_trials+1
-}
-fn shares_part(terms,parts) {
-    for term in terms { if has(parts,term) { return true } }
-    return false
 }
 fn list_lesson(text, statement, path, lf) {
     let bad = {"ok":false}
@@ -2266,34 +2354,20 @@ fn list_library(memo, target) {
     }
     return {"maps":maps,"updates":updates}
 }
-// Prefer familiar list operations without changing the domain of the
-// audit. A zero factor means no accumulator and is not a reusable update.
-fn list_priority(p,blocked) {
-    for old in blocked.program {
-        if p.gate == old.gate and p.transform == old.transform { return true }
-        if p.factor != 0 and p.factor == old.factor { return true }
-    }
-    return false
-}
-fn list_tiers(blocked) {
-    if len(blocked.program) == 0 { return [false] }
-    return [true,false]
+fn admissible_program(p,lesson) {
+    if not list_fits(p,lesson.rows) { return false }
+    return not rejected_behavior(lesson.blocked,"program",p)
 }
 fn list_compose(lib, lesson) {
     let choices = []
     let seen = []
-    for priority in list_tiers(lesson.blocked) {
-        for x in lib.maps {
-            for y in lib.updates {
-                if independent_lesson(x,y) {
-                    let p = list_program(x.list_stage.gate,x.list_stage.transform,y.list_stage.factor,lesson.kind)
-                    if list_priority(p,lesson.blocked) == priority and not has(seen,p) {
-                        seen = seen + [p]
-                        if not has(lesson.blocked.program,p) {
-                            if priority { priority_trial(lesson.blocked,p) }
-                            if list_fits(p,lesson.rows) { choices = choices + [{"program":p,"sources":[x,y]}] }
-                        }
-                    }
+    for x in lib.maps {
+        for y in lib.updates {
+            if independent_lesson(x,y) {
+                let p = list_program(x.list_stage.gate,x.list_stage.transform,y.list_stage.factor,lesson.kind)
+                if not has(seen,p) {
+                    seen = seen + [p]
+                    if admissible_program(p,lesson) { choices = choices + [{"program":p,"sources":[x,y]}] }
                 }
             }
         }
@@ -2314,22 +2388,17 @@ fn list_search(lesson, memo, target) {
     let signatures = []
     let tested = 0
     let first = 0
-    for priority in list_tiers(lesson.blocked) {
-        for g in list_gates() {
-            for op in list_maps() {
-                for k in factors {
-                    let p = list_program(g,op,k,lesson.kind)
-                    if list_priority(p,lesson.blocked) == priority and not has(lesson.blocked.program,p) {
-                        tested = tested + 1
-                        if priority { priority_trial(lesson.blocked,p) }
-                        if list_fits(p,lesson.rows) {
-                            if first == 0 { first = tested }
-                            let signature = list_signature(p,probes)
-                            if not has(signatures,signature) {
-                                signatures = signatures + [signature]
-                                fits = fits + [{"program":p,"signature":signature}]
-                            }
-                        }
+    for g in list_gates() {
+        for op in list_maps() {
+            for k in factors {
+                let p = list_program(g,op,k,lesson.kind)
+                tested = tested + 1
+                if admissible_program(p,lesson) {
+                    if first == 0 { first = tested }
+                    let signature = list_signature(p,probes)
+                    if not has(signatures,signature) {
+                        signatures = signatures + [signature]
+                        fits = fits + [{"program":p,"signature":signature}]
                     }
                 }
             }
@@ -2447,7 +2516,7 @@ fn lag_trace(terms, op, xs, seed) {
     }
     return states
 }
-fn lag_infer(rows, baseline) {
+fn lag_infer(rows, baseline, blocked) {
     // Reserve a longer, mixed-sign input. Its label never enters the fit.
     let challenge = [2,-1,3,1,-2,1,-1,2,-3,1,1,-1]
     let checked = false
@@ -2490,6 +2559,7 @@ fn lag_infer(rows, baseline) {
         let trace = lag_trace(terms,"raw",row[0],row[1])
         if len(trace) > 0 { assert trace[len(trace)-1] == predicted, "lag compilation mismatch" }
     }
+    if rejected_behavior(blocked,"lag",[terms,"raw"]) { return lag_failure("NO_LIST_FIT") }
     if not checked { return lag_question(rows,challenge,2,"validate",8) }
     if len(terms) == 0 or (len(terms) == 1 and terms[0][0] == 0) {
         if has(baseline,"program") { return baseline }
@@ -2505,31 +2575,17 @@ fn lag_infer(rows, baseline) {
 fn lag_transfer(rows, memo, target, blocked) {
     let fits = []
     let seen = []
-    let preferred = []
-    let rest = []
     for s in memo.samples {
         if has(s,"list_stage") {
             if s.list_stage.schema == "list.delta/v1" and s.task != target and live_lesson(s,memo) and not has(seen,s.list_stage) {
                 seen = seen + [s.list_stage]
                 for op in ["raw","square"] {
-                    if not has(blocked.lag,[s.list_stage.terms,op]) {
-                        let choice = {"stage":s.list_stage,"op":op,"source":s.source,"task":s.task}
-                        let priority = false
-                        for old in blocked.lag {
-                            if old[1] == op or shares_part(s.list_stage.terms,old[0]) { priority = true }
-                        }
-                        if priority { preferred = preferred+[choice] } else { rest = rest+[choice] }
+                    if lag_matches(s.list_stage.terms,op,rows) and not rejected_behavior(blocked,"lag",[s.list_stage.terms,op]) {
+                        fits = fits + [{"stage":s.list_stage,"op":op,"source":s.source,"task":s.task}]
                     }
                 }
             }
         }
-    }
-    for choice in preferred {
-        priority_trial(blocked,[choice.stage.terms,choice.op])
-        if lag_matches(choice.stage.terms,choice.op,rows) { fits = fits+[choice] }
-    }
-    for choice in rest {
-        if lag_matches(choice.stage.terms,choice.op,rows) { fits = fits+[choice] }
     }
     if len(fits) == 0 { return lag_failure("NO_VERIFIED_LAG_MATCH") }
     // A unit impulse exposes the whole weight vector. A negative impulse
@@ -2594,7 +2650,7 @@ fn feature_space() {
     return space
 }
 fn validate_feature_stage(s) {
-    assert len(s) == 2 and type(s.terms) == "list" and len(s.terms) >= 1 and len(s.terms) <= 2, "feature shape"
+    assert len(s) == 2 and type(s.terms) == "list" and len(s.terms) >= 1 and len(s.terms) <= 3, "feature shape"
     let space = feature_space()
     let last = -1
     for term in s.terms {
@@ -2657,70 +2713,6 @@ fn feature_row(space,xs) {
         values = values + [total]
     }
     return values
-}
-// Partition the exact search by signed term. First hold one retained
-// term fixed and replace its sibling. Keep descriptor order canonical.
-fn retry_pairs(space,columns,target,blocked) {
-    let basis = signed_basis(space,columns)
-    let tried = []
-    let fits = []
-    for term in blocked.parts {
-        let id = action_id(basis,term)
-        let need = vsub(target,basis.vectors[id])
-        for j in basis.order {
-            if basis.starts[j] != basis.starts[id] and not has(tried,j) {
-                let pair = decode_terms(basis,sorted([id,j]))
-                if not has(blocked.features,pair) {
-                    priority_trial(blocked,pair)
-                    if basis.vectors[j] == need { fits = fits+[pair] }
-                    if len(fits) == 2 { return fits }
-                }
-            }
-        }
-        tried = tried+[id]
-    }
-    return fits
-}
-// A join on full, exact vectors finds all remaining one- and two-column fits.
-// Two distinct matches suffice to refute uniqueness and ask a question.
-fn feature_fits(space,columns,target,blocked) {
-    let entries = []
-    let fits = []
-    if len(blocked.parts) > 0 {
-        fits = retry_pairs(space,columns,target,blocked)
-        if len(fits) == 2 { return fits }
-    }
-    for i in range(len(space)) {
-        for k in [-2,-1,1,2] {
-            let v = scale(columns[i],k)
-            if v == target and not has(blocked.features,[[k,space[i]]]) {
-                fits = fits + [[[k,space[i]]]]
-                if len(fits) == 2 { return fits }
-            }
-            // The first pass already tested every pair using this term.
-            if not has(blocked.parts,[k,space[i]]) {
-                entries = entries + [[v,0,i,k],[vsub(target,v),1,i,k]]
-            }
-        }
-    }
-    let group = []
-    let key = []
-    for entry in sorted(entries) {
-        if entry[0] != key {
-            key = entry[0]
-            group = []
-        }
-        if entry[1] == 0 { group = group + [entry] } else {
-            for other in group {
-                if other[2] < entry[2] {
-                    let pair = [[other[3],space[other[2]]],[entry[3],space[entry[2]]]]
-                    fits = fits + [pair]
-                    if len(fits) == 2 { return fits }
-                }
-            }
-        }
-    }
-    return fits
 }
 fn feature_check() { return [1,-1,0,1,1,0,-1,0,1,-1,1,0,0,-1,-1,1] }
 fn feature_question(rows,obs) {
@@ -2890,33 +2882,27 @@ fn reusable_composition(s,memo,target) {
     }
     return true
 }
-// Stable priority across both single-source and composed transfers.
+// Eligibility is case-local. Preserve the ordinary order of surviving sources.
 fn verified_features(memo,target,rows,blocked) {
     let matches = []
-    let tiers = [false]
-    if len(blocked.parts) > 0 { tiers = [true,false] }
-    for priority in tiers {
-        for composed in [false,true] {
-            for s in memo.samples {
-                let terms = []
-                if composed {
-                    if reusable_composition(s,memo,target) { terms = s.composition.terms }
-                } else {
-                    if is_feature(s) and s.task != target and live_lesson(s,memo) { terms = s.list_stage.terms }
-                }
-                if len(terms) > 0 and not has(blocked.features,terms) and shares_part(terms,blocked.parts) == priority {
-                    let fresh = true
-                    if len(matches) > 0 { fresh = matches[0].terms != terms }
-                    if priority { priority_trial(blocked,terms) }
-                    if fresh and feature_consistent(terms,rows,true) {
-                        let choice = {"terms":terms,"source":s.source,"task":s.task}
-                        if composed {
-                            choice.keys = s.basis_keys
-                            choice.parents = s.composition.parents
-                        }
-                        matches = matches+[choice]
-                        if len(matches) == 2 { return matches }
+    for composed in [false,true] {
+        for s in memo.samples {
+            let terms = []
+            if composed {
+                if reusable_composition(s,memo,target) { terms = s.composition.terms }
+            } else {
+                if is_feature(s) and s.task != target and live_lesson(s,memo) { terms = s.list_stage.terms }
+            }
+            if len(terms) > 0 and not has(blocked.features,terms) {
+                let fresh = true
+                for match in matches { if match.terms == terms { fresh = false } }
+                if fresh and feature_consistent(terms,rows,true) {
+                    let choice = {"terms":terms,"source":s.source,"task":s.task}
+                    if composed {
+                        choice.keys = s.basis_keys
+                        choice.parents = s.composition.parents
                     }
+                    matches = matches+[choice]
                 }
             }
         }
@@ -2976,7 +2962,7 @@ fn signed_basis(space,columns) {
             vectors = vectors + [scale(columns[i],k)]
         }
     }
-    return {"preferred":[],"vetoes":[],"atoms":atoms,"vectors":vectors,"starts":starts,"scores":[0]*len(atoms),"order":range(1,len(atoms))}
+    return {"vetoes":[],"atoms":atoms,"vectors":vectors,"starts":starts,"scores":[0]*len(atoms),"order":range(1,len(atoms))}
 }
 fn action_id(basis,term) {
     for id in range(1,len(basis.atoms)) {
@@ -2989,28 +2975,14 @@ fn decode_terms(basis,ids) {
     for index in ids { if index > 0 { terms = terms + [basis.atoms[index]] } }
     return terms
 }
-// Signed IDs and score vectors keep their original meaning. Partition
-// only the order of visits, also after a neural reordering.
-fn prefer_parts(basis) {
-    if len(basis.preferred) == 0 { return basis }
-    let first = []
-    let rest = []
-    for id in basis.order {
-        if has(basis.preferred,id) { first = first+[id] } else { rest = rest+[id] }
-    }
-    basis.order = first+rest
-    return basis
-}
 fn case_basis(basis,blocked) {
     if len(blocked.features) == 0 { return basis }
-    basis.retry = blocked
-    for term in blocked.parts { basis.preferred = basis.preferred+[action_id(basis,term)] }
     for formula in blocked.features {
         let ids = []
         for term in formula { ids = ids+[action_id(basis,term)] }
         basis.vetoes = basis.vetoes+[ids]
     }
-    return prefer_parts(basis)
+    return basis
 }
 // A block is a set of first IDs and a common suffix. Remove only
 // the rejected formula, even when many programs share that suffix.
@@ -3146,29 +3118,6 @@ fn inherited_scope(pool,plans) {
     return {"count":count,"rival":rival}
 }
 
-// Read evenly spaced indices from the compressed inventory. A large
-// partially observed space must still include rivals outside the family.
-// The original inventory remains authoritative for uniqueness.
-fn probe_panel(pool,limit) {
-    if pool.size <= limit { return pool }
-    let blocks = []
-    let seen = 0
-    let next = 0
-    for block in pool.blocks {
-        let end = seen+len(block[0])
-        let ids = []
-        while next < limit and int((2*next+1)*pool.size/(2*limit)) < end {
-            let index = int((2*next+1)*pool.size/(2*limit))-seen
-            ids = ids+[block[0][index]]
-            next = next+1
-        }
-        if len(ids) > 0 { blocks = blocks+[[ids,block[1],block[2]]] }
-        seen = end
-    }
-    assert seen == pool.size and next == limit, "panel coverage"
-    return {"size":limit,"blocks":blocks,"atoms":pool.atoms}
-}
-
 // policy/families.syn
 fn operation_logit(basis,id,labels) {
     let x = operation_input(basis.atoms[id],basis.vectors[id],labels)
@@ -3187,7 +3136,7 @@ fn guide_operations(basis,programs,labels) {
     for entry in sorted(ranked) { order = order + [entry[1]] }
     basis.scores = scores
     basis.order = order
-    return prefer_parts(basis)
+    return basis
 }
 
 // Preserving both gains is the first search tier. Within each tier the
@@ -3220,21 +3169,10 @@ fn family_order(basis,labels,parents,flexible) {
             }
         }
     }
-    if len(basis.preferred) == 0 { return sorted(plans) }
-    let first = []
-    let rest = []
-    for plan in sorted(plans) {
-        if has(basis.preferred,plan[4]) or has(basis.preferred,plan[5]) {
-            first = first+[plan]
-        } else { rest = rest+[plan] }
-    }
-    return first+rest
+    return sorted(plans)
 }
 fn admissible_trial(basis,a,b,id) {
-    let ids = sorted([a,b,id])
-    if has(basis.vetoes,ids) { return false }
-    if shares_part(ids,basis.preferred) { priority_trial(basis.retry,decode_terms(basis,ids)) }
-    return true
+    return not has(basis.vetoes,sorted([a,b,id]))
 }
 fn local_family(basis,labels,parents,flexible) {
     let guide = {"first_trial":[],"first_change":[],"first_fit_at":0,"slot":-1,"tested":0}
@@ -3322,14 +3260,6 @@ fn parameter_pool(basis,labels,pairs) {
     let blocks = []
     let size = 0
     let best = []
-    if len(basis.preferred) > 0 {
-        let first = []
-        let rest = []
-        for pair in pairs {
-            if shares_part(pair,basis.retry.parts) { first = first+[pair] } else { rest = rest+[pair] }
-        }
-        pairs = first+rest
-    }
     for pair in pairs {
         let a = action_id(basis,pair[0])
         let b = action_id(basis,pair[1])
@@ -3739,95 +3669,6 @@ fn disagreement(pool,values,y) {
     }
     assert false, "informative experiment lacks a witness"
 }
-fn design_question(lesson,pool,first,second,teachers,coverage,room) {
-    if room < 1 { return lag_failure("EXAMPLE_LIMIT") }
-    let probes = signals()
-    let net = probe_network(teachers,probes)
-    let horizon = 0
-    let scope = "neural"
-    if not net.active { scope = "witness" }
-    let work = pool.size*len(probes)
-    let opening = pool.full and lesson.strategy != "ranked"
-    let prior = []
-    if opening and not net.active { scope = "grammar" horizon = 1 }
-    if not pool.full and work <= 92160 and lesson.strategy != "ranked" {
-        scope = "survivors"
-        horizon = 1
-        if work*len(probes) <= 21600 and room >= 2 and lesson.strategy == "expanding" { horizon = 2 }
-    }
-    let table = []
-    let space = feature_space()
-    if horizon == 2 {
-        for xs in probes { table = table + [predictions(pool,feature_row(space,xs))] }
-    }
-    let best = []
-    let chosen = 0
-    let design = {}
-    for i in range(len(probes)) {
-        let xs = probes[i]
-        let score = [-net.scores[i],i]
-        let trial = {"scope":scope,"neural":net.active,"score":net.scores[i]}
-        let useful = false
-        if horizon == 0 and not opening {
-            useful = feature_trace(first,xs,0,false) != feature_trace(second,xs,0,false)
-        } else {
-            let cost = []
-            if opening {
-                cost = opening_cost(feature_row(space,xs),pool.depth,pool.size)
-            } else {
-                if horizon == 2 { cost = collisions(table[i]) } else {
-                    cost = collisions(predictions(pool,feature_row(space,xs)))
-                }
-            }
-            useful = cost[1] < pool.size
-            score = cost + score
-            if opening {
-                if len(prior) == 0 or cost+[i] < prior { prior = cost+[i] }
-                // The neural opening has no conditional lookahead. Weight
-                // the exact grammar prior by predicted inactivity. Clip
-                // the penalty to [1,2] in units of one training target.
-                if net.active {
-                    let activity = max(0,min(net.capacity,net.scores[i]))
-                    trial.weighted_cost = cost[0]*(2*net.capacity-activity)
-                    score = [trial.weighted_cost]+score
-                }
-            }
-            trial.sum_squares = cost[0]
-            trial.worst = cost[1]
-            if horizon == 2 and useful {
-                let forecast = lookahead(table[i],table,probes)
-                let future = forecast.cost
-                score = future + score
-                trial.future_sum_squares = future[0]
-                trial.future_worst = future[1]
-                trial.branches = forecast.branches
-            }
-        }
-        if useful and (len(best) == 0 or score < best) {
-            best = score
-            chosen = i
-            design = trial
-        }
-    }
-    if len(best) == 0 { return lag_failure("UNSEPARATED_FEATURES") }
-    if opening {
-        design.prior = {"a":probes[prior[2]],"sum_squares":prior[0],"worst":prior[1]}
-    }
-    let xs = probes[chosen]
-    let x = feature_trace(first,xs,0,false)
-    let y = feature_trace(second,xs,0,false)
-    if x == y {
-        second = disagreement(pool,feature_row(space,xs),x)
-        y = feature_trace(second,xs,0,false)
-    }
-    assert x != y, "witness disagreement"
-    coverage.horizon = horizon
-    let obs = {"kind":"feature_experiment","phase":"separate","a":xs,"b":0,"first":first,"second":second,"first_value":x,"second_value":y}
-    obs.design = design
-    obs.coverage = coverage
-    return feature_question(lesson.rows,obs)
-}
-
 // Re-rank affordable plans using conditional second actions. The network
 // proposes probes. Their value is measured on the same survivors as the
 // greedy baseline. Full and last-slot decisions retain the one-step score.
@@ -3890,7 +3731,8 @@ fn hybrid_plan(table,probes,math,net,room) {
     let best = []
     for i in first {
         let future = lookahead(table[i],next_table,next_probes)
-        let rank = future.cost+collisions(table[i])+[i]
+        let now = collisions(table[i])
+        let rank = [now[1]]+future.cost+[now[0],i]
         if len(best) == 0 or rank < best {
             best = rank
             result.index = i
@@ -3902,150 +3744,245 @@ fn hybrid_plan(table,probes,math,net,room) {
     result.continuations = len(second)
     return result
 }
-fn hybrid_question(lesson,pool,learned,replay,coverage,room) {
+
+// For fixed-length traces this signed radix is injective. The difference
+// between two prefixes is bounded by 2 * 3 terms * 2 gains * peak.
+// Linearity lets predictions add encoded columns without losing a prefix.
+fn scan_code(trace,radix) {
+    let code = 0
+    for y in trace { code = code*radix+y }
+    return code
+}
+fn probe_columns(space,xs,scan) {
+    if not scan { return {"values":feature_row(space,xs),"radix":0} }
+    let traces = []
+    let peak = 1
+    for f in space {
+        let trace = feature_trace([[1,f]],xs,0,true)
+        traces = traces+[trace]
+        peak = max(peak,max(abs(min(trace)),abs(max(trace))))
+    }
+    let radix = 12*peak+1
+    let values = []
+    for trace in traces { values = values+[scan_code(trace,radix)] }
+    return {"values":values,"radix":radix}
+}
+// Keep the exact inventory even when the per-step question budget only
+// permits two witnesses. An estimate can never authorize submission.
+fn design_question(lesson,pool,first,second,history,coverage,room,learned,replay) {
     if room < 1 { return lag_failure("EXAMPLE_LIMIT") }
     let probes = signals()
-    let space = feature_space()
-    let measured = pool
-    let scope = "global"
-    if not pool.full and pool.size > 3072 {
-        measured = probe_panel(pool,1024)
-        scope = "global_sample"
+    let opening = pool.full and not lesson.scan
+    let work = pool.size*len(probes)
+    if not opening and work > 92160 {
+        let fallback = feature_separate(lesson.rows,first,second,lesson.scan)
+        if fallback.reason == "NEED_EXPERIMENT" {
+            let item0 = fallback.observations[0]
+            item0.coverage = coverage
+            item0.design = {"scope":"witnesses","reason":"QUESTION_BUDGET","measured":2,"fits":pool.size,"work":work,"limit":92160,"neural":false}
+        }
+        return fallback
     }
-    let math = []
+    let space = feature_space()
+    let scope = "survivors"
+    if lesson.scan { scope = "working_traces" }
+    if opening { scope = "grammar" }
+    let net = {"active":false,"scores":[0]*len(probes)}
+    let hybrid = has(learned,"pairs")
+    if hybrid {
+        scope = "global"
+        if not opening and room >= 2 and pool.size > 24 { net = parameter_predictor(learned.pairs,probes,replay) }
+    } else {
+        if lesson.strategy != "" { net = probe_network(history,probes) }
+    }
     let table = []
+    let ranked = []
     for i in range(len(probes)) {
-        let row = feature_row(space,probes[i])
+        let column = probe_columns(space,probes[i],lesson.scan)
         let cost = []
-        if pool.full {
-            cost = opening_cost(row,pool.depth,pool.size)
+        if opening {
+            cost = opening_cost(column.values,3,pool.size)
         } else {
-            let outputs = predictions(measured,row)
+            let outputs = predictions(pool,column.values)
             cost = collisions(outputs)
             table = table+[outputs]
         }
-        if cost[1] < measured.size { math = math+[cost+[i]] }
+        if cost[1] < pool.size {
+            ranked = ranked+[[cost[1],cost[0],0-net.scores[i],len(probes[i]),i]]
+        }
     }
-    if len(math) == 0 { return lag_failure("UNSEPARATED_FEATURES") }
-    math = sorted(math)
+    if len(ranked) == 0 { return lag_failure("UNSEPARATED_FEATURES") }
+    ranked = sorted(ranked)
+    let math = []
+    for rank in ranked { math = math+[[rank[1],rank[0],rank[4]]] }
     let greedy = math[0][2]
     let forecast = {"index":greedy,"horizon":1,"trials":0,"continuations":0,"cost":[],"predictive":false,"loss":0,"baseline":0}
-    let net = {"active":false,"loss":0,"baseline":0,"scores":[0]*len(probes)}
-    if not pool.full and room >= 2 and math[0][1] > 1 {
-        if measured.size > 24 { net = parameter_predictor(learned.pairs,probes,replay) }
+    if not opening and (hybrid or (lesson.strategy == "expanding" and pool.size <= 24)) {
         forecast = hybrid_plan(table,probes,math,net,room)
     }
-    let xs = probes[forecast.index]
-    let first = learned.family.proposal
-    let x = feature_trace(first,xs,0,false)
-    let second = disagreement(measured,feature_row(space,xs),x)
-    let y = feature_trace(second,xs,0,false)
+    let index = forecast.index
+    let xs = probes[index]
+    let x = feature_trace(first,xs,0,lesson.scan)
+    let y = feature_trace(second,xs,0,lesson.scan)
+    if x == y {
+        let column = probe_columns(space,xs,lesson.scan)
+        let code = x
+        if lesson.scan { code = scan_code(x,column.radix) }
+        second = disagreement(pool,column.values,code)
+        y = feature_trace(second,xs,0,lesson.scan)
+    }
     assert x != y, "uninformative probe"
     coverage.horizon = forecast.horizon
-    let design = {"scope":scope,"measured":measured.size,"greedy":probes[greedy],"evaluated":len(probes),"neural":net.active,"replayed":len(replay),"loss":net.loss,"baseline":net.baseline,"forecast":forecast}
-    for row in math {
-        if row[2] == forecast.index { design.sum_squares = row[0] design.worst = row[1] }
+    let design = {"scope":scope,"measured":pool.size,"greedy":probes[greedy],"evaluated":len(probes),"neural":net.active,"replayed":len(replay),"forecast":forecast}
+    if net.active { design.score = net.scores[index] }
+    if forecast.horizon == 2 {
+        design.future_sum_squares = forecast.cost[0]
+        design.future_worst = forecast.cost[1]
     }
-    return feature_question(lesson.rows,{"kind":"feature_experiment","phase":"separate","a":xs,"b":0,"first":first,"second":second,"first_value":x,"second_value":y,"design":design,"coverage":coverage,"shape":learned.shape})
+    if has(net,"loss") { design.loss = net.loss design.baseline = net.baseline }
+    for row in math {
+        if row[2] == index { design.sum_squares = row[0] design.worst = row[1] }
+    }
+    assert design.worst == ranked[0][0], "non-minimax question"
+    return feature_question(lesson.rows,{"kind":"feature_experiment","phase":"separate","a":xs,"b":0,"first":first,"first_value":x,"second":second,"second_value":y,"design":design,"coverage":coverage})
 }
 
 // policy/research.syn
+// The inventory owns the decision. A teacher, a local family or a neural
+// proposal may supply a witness and evidence, never a uniqueness test.
 fn investigate(lesson,memo,target) {
-    if not has(lesson,"blocked") { lesson.blocked = {"features":[]} }
-    let labels = []
-    let design = []
-    let rows = working_rows(lesson)
-    let room = 18-len(rows)
+    if not has(lesson,"blocked") { lesson.blocked = {"features":[],"signatures":[],"hit":false} }
+    let problem = feature_problem(lesson)
+    if problem.reason != "" { return lag_failure(problem.reason) }
+    let room = 19-len(problem.rows)
+    if lesson.strategy != "" { room = room-1 }
     if room < 0 { return lag_failure("EXAMPLE_LIMIT") }
-    let space = feature_space()
-    for row in rows {
-        labels = labels + [row[2]-row[1]]
-        design = design + [feature_row(space,row[0])]
-    }
-    let columns = transpose(design)
-    let basis = case_basis(signed_basis(space,columns),lesson.blocked)
-    let depth = 2
+    let basis = problem.basis
     let history = teachers(memo,target)
-    if lesson.strategy == "hybrid" { return hybrid_search(lesson,history,basis,labels,space,memo,target,room) }
     let parents = []
-    let local = {"count":0,"first":[]}
-    let hybrid = lesson.strategy == "adaptive" or lesson.strategy == "expanding"
+    let matches = []
+    let family = {"count":0,"first":[]}
+    let guide = {}
+    let learned = {}
+    let replay = []
+    let restriction = ""
+    let flexible = lesson.strategy == "adaptive" or lesson.strategy == "expanding"
     let expand = lesson.strategy == "expanding"
-    if has(["composed","adaptive","expanding"],lesson.strategy) {
-        depth = 3
-        parents = anchors(history)
-        if len(parents) == 0 { return lag_failure("NO_SHARED_ABSTRACTION") }
-        let programs = []
-        if hybrid {
-            programs = operation_programs(memo,target,parents,history)
-            basis = guide_operations(basis,programs,labels)
+    let composed = flexible or lesson.strategy == "composed"
+    if lesson.scan {
+        matches = verified_features(memo,target,problem.rows,lesson.blocked)
+        family.count = len(matches)
+        if len(matches) > 0 { family.first = matches[0].terms }
+    } else {
+        if lesson.strategy == "hybrid" {
+            learned = induce_parameter(history,basis,problem.labels,problem.space)
+            restriction = learned.reason
+            if restriction == "" {
+                parents = learned.parents
+                replay = hybrid_replay(memo,target,parents)
+                if learned.family.size > 1 {
+                    let programs = [parents[0].list_stage.terms,parents[1].list_stage.terms]+replay
+                    basis = guide_operations(basis,programs,problem.labels)
+                    learned.family = parameter_pool(basis,problem.labels,learned.pairs)
+                }
+                family.count = learned.family.size
+                family.first = learned.family.proposal
+            }
+        } else {
+            if composed {
+                parents = anchors(history)
+                if len(parents) == 0 { restriction = "NO_SHARED_ABSTRACTION" } else {
+                    let programs = []
+                    if flexible {
+                        programs = operation_programs(memo,target,parents,history)
+                        basis = guide_operations(basis,programs,problem.labels)
+                    }
+                    family = local_family(basis,problem.labels,parents,flexible)
+                    guide = family.guide
+                    guide.training_programs = len(programs)
+                    if family.count == 0 and not expand { restriction = "NO_COMPOSITION_FIT" }
+                }
+            }
         }
-        local = local_family(basis,labels,parents,hybrid)
-        local.guide.training_programs = len(programs)
-        if local.count == 0 and not expand { return lag_failure("NO_COMPOSITION_FIT") }
     }
-    let pool = inventory(basis,labels,depth,expand and local.count == 0)
-    if pool.size == 0 { return lag_failure("NO_GLOBAL_FIT") }
-    if depth == 2 { local.count = pool.size }
-    let coverage = {"survivors":pool.size,"local":local.count,"outside":pool.size-local.count,"horizon":0}
-    let contrast = []
-    if hybrid {
-        let inherited = local.count
-        if local.count > 0 and pool.size > local.count {
-            let scope = inherited_scope(pool,local.plans)
-            inherited = scope.count
-            contrast = scope.rival
-        }
-        assert inherited >= local.count and inherited <= pool.size, "invalid inherited coverage"
-        local.guide.inherited = inherited
-        local.guide.beyond = pool.size-inherited
+    let pool = inventory(basis,problem.labels,3,expand and family.count == 0 and len(parents) > 0)
+    if pool.size == 0 {
+        if lesson.blocked.hit and lesson.scan { return lag_failure("REJECTED_SOLUTION") }
+        if restriction != "" { return lag_failure(restriction) }
+        if lesson.scan { return lag_failure("NO_VERIFIED_FEATURE") }
+        if lesson.strategy == "" { return lag_failure("NO_FEATURE_FIT") }
+        return lag_failure("NO_GLOBAL_FIT")
     }
+    if not lesson.scan and not composed and lesson.strategy != "hybrid" { family.count = pool.size }
+    let coverage = {"survivors":pool.size,"local":family.count,"outside":pool.size-family.count,"horizon":0}
+    assert coverage.outside >= 0, "library outside inventory"
     let choices = witnesses(pool)
-    let terms = choices[0]
-    if len(local.first) > 0 { terms = local.first }
-    if len(pool.proposal) > 0 { terms = pool.proposal }
-    if hybrid { local.guide.proposal = terms }
+    let first = choices[0]
+    if len(family.first) > 0 { first = family.first }
+    if len(pool.proposal) > 0 { first = pool.proposal }
+    let rival = choices[0]
+    if pool.size > 1 and first == rival { rival = choices[1] }
+    if len(matches) > 1 { rival = matches[1].terms }
+    if flexible and len(parents) > 0 {
+        let inherited = family.count
+        if family.count > 0 and pool.size > family.count {
+            let scope = inherited_scope(pool,family.plans)
+            inherited = scope.count
+            if len(scope.rival) > 0 { rival = scope.rival }
+        }
+        assert inherited >= family.count and inherited <= pool.size, "invalid inherited coverage"
+        guide.inherited = inherited
+        guide.beyond = pool.size-inherited
+        guide.proposal = first
+    }
     if pool.size > 1 {
-        let rival = choices[0]
-        if terms == rival { rival = choices[1] }
-        if len(contrast) > 0 { rival = contrast }
-        let question = design_question(lesson,pool,terms,rival,history,coverage,room)
-        if hybrid and question.reason == "NEED_EXPERIMENT" {
+        let question = design_question(lesson,pool,first,rival,history,coverage,room,learned,replay)
+        if question.reason == "NEED_EXPERIMENT" {
             let obs = question.observations[0]
-            obs.synthesis = local.guide
+            if len(guide) > 0 { obs.synthesis = guide }
+            if has(learned,"shape") { obs.shape = learned.shape }
         }
         return question
     }
-    assert terms == choices[0], "proposal disagrees with unique global fit"
-    if depth == 3 and len(terms) != 3 { return lag_failure("SIMPLER_FEATURE") }
-    if has(lesson.blocked.features,terms) { return lag_failure("FEATURE_QUARANTINED") }
-    assert feature_consistent(terms,rows,false), "inventory disagreement"
-    let validation_result = validate_controls(lesson,terms,true)
-    if validation_result.reason == "NEED_EXPERIMENT" {
-        let pending = validation_result.observations[0]
-        pending.coverage = coverage
-        if hybrid { pending.synthesis = local.guide }
+    assert first == choices[0] and not has(lesson.blocked.features,first), "invalid unique proposal"
+    assert feature_consistent(first,problem.rows,lesson.scan), "inventory disagreement"
+    if lesson.scan {
+        if len(matches) != 1 { return lag_failure("NO_VERIFIED_FEATURE") }
+        assert matches[0].terms == first, "verified transfer outside unique inventory"
+        return finish_feature(lesson,first,matches[0],coverage,guide)
     }
-    if validation_result.reason != "" { return validation_result }
-    let obs = {"kind":"feature_synthesis","terms":terms,"coverage":coverage}
-    if hybrid { obs.synthesis = local.guide }
-    let result = {"reason":"LOCAL_FEATURE_SYNTHESIS","observations":[obs],"features":terms}
-    if depth == 2 {
-        result.list_stage = {"schema":"list.feature/v1","terms":terms}
-        return result
+    // Explicit research modes have a separate provenance contract.
+    // A direct inference must never masquerade as a verified composition.
+    if restriction != "" { return lag_failure(restriction) }
+    if len(parents) == 0 { return finish_feature(lesson,first,{},coverage,guide) }
+    if len(first) != 3 { return lag_failure("SIMPLER_FEATURE") }
+    let checked = validate_controls(lesson,first,true)
+    if checked.reason != "" {
+        if checked.reason == "NEED_EXPERIMENT" {
+            let pending = checked.observations[0]
+            pending.coverage = coverage
+            if len(guide) > 0 { pending.synthesis = guide }
+        }
+        return checked
     }
-    let version = family_version(terms,parents[0].list_stage.terms,parents[1].list_stage.terms)
-    result.reason = "LOCAL_FEATURE_COMPOSITION"
-    if version == "list.composition/v3" {
-        assert expand and local.count == 0, "unauthorized expansion"
-        result.reason = "LOCAL_EXPANDED_COMPOSITION"
+    let refs = [parents[0].source,parents[1].source]
+    let obs = {"kind":"feature_synthesis","terms":first,"evidence_refs":refs,"coverage":coverage}
+    let version = "list.composition/v4"
+    let reason = "LOCAL_HYBRID_SYNTHESIS"
+    if lesson.strategy == "hybrid" {
+        obs.shape = learned.shape
+    } else {
+        if len(guide) > 0 { obs.synthesis = guide }
+        version = family_version(first,parents[0].list_stage.terms,parents[1].list_stage.terms)
+        reason = "LOCAL_FEATURE_COMPOSITION"
+        if version == "list.composition/v3" {
+            assert expand and family.count == 0, "unauthorized expansion"
+            reason = "LOCAL_EXPANDED_COMPOSITION"
+        }
     }
-    result.keys = [parents[0].task,parents[1].task]
-    obs.evidence_refs = [parents[0].source,parents[1].source]
-    result.composition = {"schema":version,"terms":terms,"parents":obs.evidence_refs}
-    return result
+    let composition = {"schema":version,"terms":first,"parents":refs}
+    return {"reason":reason,"observations":[obs],"features":first,"keys":[parents[0].task,parents[1].task],"composition":composition}
 }
-
 // Private experience only. No pending or failed episode may train the
 // forecast. Reconstruct the examples so that erasure needs no cache purge.
 fn hybrid_replay(memo,target,parents) {
@@ -4061,67 +3998,81 @@ fn hybrid_replay(memo,target,parents) {
     }
     return history
 }
-fn hybrid_search(lesson,history,basis,labels,space,memo,target,room) {
-    let learned = induce_parameter(history,basis,labels,space)
-    if learned.reason != "" { return lag_failure(learned.reason) }
-    let parents = learned.parents
-    let a = parents[0]
-    let b = parents[1]
-    // Global enumeration can veto a local result. It cannot supply a
-    // missing derivation. Neither controls nor scores remove rivals.
-    let pool = inventory(basis,labels,3,false)
-    let coverage = {"survivors":pool.size,"local":learned.family.size,"outside":pool.size-learned.family.size,"horizon":0}
-    assert coverage.outside >= 0, "family must be a subset of the grammar"
-    if pool.size > 1 {
-        let replay = hybrid_replay(memo,target,parents)
-        if learned.family.size > 1 {
-            let guided = guide_operations(basis,[a.list_stage.terms,b.list_stage.terms]+replay,labels)
-            learned.family = parameter_pool(guided,labels,learned.pairs)
-        }
-        return hybrid_question(lesson,pool,learned,replay,coverage,room)
-    }
-    let terms = learned.family.proposal
-    assert terms == witnesses(pool)[0] and feature_consistent(terms,working_rows(lesson),false), "parameter search disagreement"
-    if has(lesson.blocked.features,terms) { return lag_failure("FEATURE_QUARANTINED") }
-    let validation_result = validate_controls(lesson,terms,true)
-    if validation_result.reason != "" { return validation_result }
-    let refs = [a.source,b.source]
-    let obs = {"kind":"feature_synthesis","terms":terms,"shape":learned.shape,"evidence_refs":refs,"coverage":coverage}
-    let composition = {"schema":"list.composition/v4","terms":terms,"parents":refs}
-    return {"reason":"LOCAL_HYBRID_SYNTHESIS","observations":[obs],"features":terms,"keys":[a.task,b.task],"composition":composition}
-}
 
 // policy/feature_search.syn
-fn feature_search(lesson,memo,target) {
-    if lesson.strategy != "" { return investigate(lesson,memo,target) }
-    let rows = working_rows(lesson)
-    let terms = []
-    let source = {}
-    if lesson.scan {
-        let matches = verified_features(memo,target,rows,lesson.blocked)
-        if len(matches) == 0 { return lag_failure("NO_VERIFIED_FEATURE") }
-        if len(matches) > 1 { return feature_separate(lesson.rows,matches[0].terms,matches[1].terms,true) }
-        source = matches[0]
-        terms = source.terms
-    } else {
-        let space = feature_space()
-        let design = []
-        let labels = []
-        for row in rows {
-            design = design + [feature_row(space,row[0])]
-            labels = labels + [row[2]-row[1]]
+// Index the outputs of the rejected computation in feature coordinates.
+// This is an independent fit over controls, never over the task labels.
+// Recheck the full signature (including gates and seeds) before removal.
+fn feature_exclusions(blocked,space) {
+    if len(blocked.signatures) == 0 { return false }
+    let xs = behavior_controls()[0]
+    let columns = []
+    for f in space { columns = columns+[feature_trace([[1,f]],xs,0,true)] }
+    let basis = signed_basis(space,columns)
+    for signature in blocked.signatures {
+        let path = signature.paths[0]
+        if len(path) == len(xs) {
+            let pool = inventory(basis,path,3,false)
+            for block in pool.blocks {
+                for id in block[0] {
+                    let terms = decode_terms(pool,[id,block[1],block[2]])
+                    if not has(blocked.features,terms) and behavior_signature("features",terms,blocked.scan) == signature {
+                        blocked.features = blocked.features+[terms]
+                    }
+                }
+            }
         }
-        let fits = feature_fits(space,transpose(design),labels,lesson.blocked)
-        if len(fits) == 0 { return lag_failure("NO_FEATURE_FIT") }
-        if len(fits) > 1 { return feature_separate(lesson.rows,fits[0],fits[1],false) }
-        terms = fits[0]
-        assert feature_consistent(terms,rows,false), "feature search disagreement"
     }
-    let validation_result = validate_controls(lesson,terms,has(source,"parents"))
-    if validation_result.reason != "" { return validation_result }
-    let obs = {"kind":"feature_synthesis","terms":terms}
+    return true
+}
+// All admitted list.feature and list.composition operations are canonical
+// members of this grammar. Membership in memory is provenance, not another
+// vote. A scan contributes one equation per prefix, including its seed.
+fn feature_problem(lesson) {
+    let rows = working_rows(lesson)
+    let space = feature_space()
+    let labels = []
+    let columns = []
+    if lesson.scan {
+        labels = [0]
+        for row in rows {
+            if type(row[2]) != "list" or len(row[2]) != len(row[0]) { return {"reason":"INVALID_PREFIX_TRACE"} }
+            for y in row[2] { labels = labels+[y-row[1]] }
+        }
+        for f in space {
+            let column = [0]
+            for row in rows { column = column+feature_trace([[1,f]],row[0],0,true) }
+            columns = columns+[column]
+        }
+    } else {
+        let design = []
+        for row in rows {
+            labels = labels+[row[2]-row[1]]
+            design = design+[feature_row(space,row[0])]
+        }
+        columns = transpose(design)
+    }
+    feature_exclusions(lesson.blocked,space)
+    let basis = case_basis(signed_basis(space,columns),lesson.blocked)
+    return {"reason":"","space":space,"labels":labels,"basis":basis,"rows":rows}
+}
+fn feature_search(lesson,memo,target) {
+    return investigate(lesson,memo,target)
+}
+fn finish_feature(lesson,terms,source,coverage,guide) {
+    let stress = lesson.strategy != "" or has(source,"parents")
+    let checked = validate_controls(lesson,terms,stress)
+    if checked.reason == "NEED_EXPERIMENT" {
+        let pending = checked.observations[0]
+        pending.coverage = coverage
+        if len(guide) > 0 { pending.synthesis = guide }
+    }
+    if checked.reason != "" { return checked }
+    let obs = {"kind":"feature_synthesis","terms":terms,"coverage":coverage}
+    if len(guide) > 0 { obs.synthesis = guide }
     if lesson.scan {
         obs.kind = "feature_transfer"
+        assert source.terms == terms, "unverified transfer"
         if has(source,"parents") {
             obs.evidence_refs = source.parents + [source.source]
             return {"reason":"LOCAL_COMPOSITION_TRANSFER","observations":[obs],"features":terms,"keys":source.keys + [source.task]}
@@ -4185,7 +4136,7 @@ fn plan_list(input, material, empty, memo, lf) {
                 let p = result.program
                 if p.gate == "all" and p.factor == 1 and has(["raw","negative","double"],p.transform) { expand = true }
             }
-            if expand { result = lag_infer(lesson.rows,result) }
+            if expand { result = lag_infer(lesson.rows,result,lesson.blocked) }
             if not lesson.infer and result.reason == "NO_LIST_FIT" and lesson.name != "abs" {
                 let found = feature_search(lesson,memo,input.event.task_sha256)
                 if found.reason != "NO_FEATURE_FIT" { result = found }
@@ -4195,21 +4146,22 @@ fn plan_list(input, material, empty, memo, lf) {
     let review = public_review()
     review.observations = result.observations
     let blocked = lesson.blocked
-    let refusals = len(blocked.features)+len(blocked.lag)+len(blocked.program)
+    let refusals = len(blocked.signatures)
     if refusals > 0 {
-        review.observations = review.observations + [{"kind":"case_refusal","applicable":refusals,"builder":list_builder(),"first_trial":blocked.first_trial,"priority_trials":blocked.priority_trials}]
+        review.observations = review.observations + [{"kind":"case_refusal","applicable":refusals,"compatible":blocked.hit,"search_reason":result.reason,"builder":list_builder()}]
     }
     if not has(result,"program") and not has(result,"lag") and not has(result,"features") {
         empty.reason = result.reason
+        if blocked.hit and has(["NO_LIST_FIT","NO_LIST_COMPOSITION","NO_VERIFIED_LAG_MATCH","NO_FEATURE_FIT","NO_GLOBAL_FIT","NO_PARAMETER_FIT","NO_COMPOSITION_FIT"],result.reason) { empty.reason = "REJECTED_SOLUTION" }
         review.action = "ABSTAIN"
         empty.review = review
         return empty
     }
     let formula = decision_formula(lesson,input.task.statement,result)
-    if has(lesson.blocked[formula.kind],formula.value) {
+    if rejected_behavior(blocked,formula.kind,formula.value) {
         review.action = "ABSTAIN"
         empty.review = review
-        empty.reason = "FORMULA_REJECTED"
+        empty.reason = "REJECTED_SOLUTION"
         return empty
     }
     review.formula = formula
@@ -4244,13 +4196,18 @@ fn plan_study(input, materials, paths, task_terms, empty, memo) {
                         return empty
                     }
                     let result = {}
+                    let blocked = polynomial_refusals(memo,lesson,input.task.statement)
                     if has(lesson,"compose") {
                         if lesson.hierarchy {
-                            result = hierarchical_search(lesson.examples,memo,input.event.task_sha256)
+                            result = hierarchical_search(lesson.examples,memo,input.event.task_sha256,blocked)
                         } else {
-                            if lesson.broad { result = wide_search(lesson.examples) } else { result = poly_compose(lesson.examples,memo) }
+                            if lesson.broad { result = wide_search(lesson.examples,blocked) } else { result = poly_compose(lesson.examples,memo,blocked) }
                         }
-                    } else { result = poly_search(lesson.examples) }
+                    } else { result = poly_search(lesson.examples,blocked) }
+                    if blocked.hit {
+                        result.observations = result.observations+[{"kind":"case_refusal","applicable":len(blocked.grids),"builder":polynomial_builder(),"search_reason":result.reason}]
+                        if has(["NO_COMPOSITION_FIT","NO_POLYNOMIAL_FIT","NO_WIDE_FIT","NO_HIERARCHICAL_FIT"],result.reason) { result.reason = "REJECTED_SOLUTION" }
+                    }
                     if not has(result,"expression") {
                         empty.reason = result.reason
                         let rejection = public_review()
@@ -4261,6 +4218,7 @@ fn plan_study(input, materials, paths, task_terms, empty, memo) {
                     }
                     let review = public_review()
                     review.observations = result.observations
+                    review.formula = polynomial_case(lesson,input.task.statement,result)
                     if has(result,"keys") {
                         review.basis_keys = result.keys
                         if has(result,"recipe") { review.recipe = result.recipe }

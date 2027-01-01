@@ -851,6 +851,7 @@ class Interpreter:
         # run re-executes and verifies every recorded event, and the memory session
         # (bound only by the canonical durable launch) owns tools, plans and the court.
         self.durable_profile: Optional[str] = None
+        self.observation = None
         self.durable_checkpoint = None
         self.checkpoints: List[Dict[str, Any]] = []
         self.policy_guard_depth = 0
@@ -1083,6 +1084,9 @@ class Interpreter:
 
     @property
     def llm_backend(self):
+        if self.observation is not None and self.observation.offline:
+            from .observation.path import MissingRecord
+            raise MissingRecord()
         if self._llm_backend is None:
             self._llm_backend = LLMBackend(environ=self._llm_environment)
             self._llm_environment = None
@@ -1344,7 +1348,12 @@ class Interpreter:
     def visit_program(self, node: Program) -> Any:
         result = None
         for stmt in node.statements:
-            result = self.evaluate(stmt, self.global_env)
+            try:
+                result = self.evaluate(stmt, self.global_env)
+            except Exception as exc:
+                if self.observation is not None and not isinstance(exc, ReturnException):
+                    self.observation.fault(stmt, exc)
+                raise
             if not isinstance(stmt, AffectiveThresholdDef):
                 self.process_affective_thresholds(self.global_env)
             self.runtime.replay.settle()
@@ -1399,6 +1408,8 @@ class Interpreter:
     def _evaluate_LetStmt(self, node, env):
         value = self.evaluate(node.value, env)
         env.define(node.name, value)
+        if self.observation is not None:
+            self.observation.emit("let", node, value, env=env)
         return value
 
     def _evaluate_ParallelStmt(self, node, env):
@@ -1426,11 +1437,15 @@ class Interpreter:
             raise PolicyCompilationError("Policy guard cannot assign to an existing environment variable")
         value = self.evaluate(node.value, env)
         env.set(node.target, value)
+        if self.observation is not None:
+            self.observation.emit("assign", node, value, env=env)
         return value
 
     def _evaluate_IfStmt(self, node, env):
-        condition = self.evaluate(node.condition, env)
-        if self.is_truthy(condition):
+        condition = self.is_truthy(self.evaluate(node.condition, env))
+        if self.observation is not None:
+            self.observation.emit("branch", node, env=env, taken=condition)
+        if condition:
             return self.execute_block(node.then_body, Environment(env))
         elif node.else_body:
             return self.execute_block(node.else_body, Environment(env))
@@ -1440,7 +1455,11 @@ class Interpreter:
         result = None
         while self.is_truthy(self.evaluate(node.condition, env)):
             self._consume_loop_fuel()
+            if self.observation is not None:
+                self.observation.emit("iteration", node, env=env)
             result = self.execute_block(node.body, Environment(env))
+        if self.observation is not None:
+            self.observation.emit("loop_end", node)
         return result
 
     def _evaluate_ForStmt(self, node, env):
@@ -1448,17 +1467,26 @@ class Interpreter:
         result = None
         for item in iterable:
             self._consume_loop_fuel()
+            if self.observation is not None:
+                self.observation.emit("iteration", node, env=env)
             loop_env = Environment(env)
             loop_env.define(node.var, item)
             result = self.execute_block(node.body, loop_env)
+        if self.observation is not None:
+            self.observation.emit("loop_end", node)
         return result
 
     def _evaluate_ReturnStmt(self, node, env):
         value = self.evaluate(node.value, env) if node.value else None
+        if self.observation is not None:
+            self.observation.emit("return", node, value, env=env)
         raise ReturnException(value)
 
     def _evaluate_ExprStmt(self, node, env):
-        return self.evaluate(node.expr, env)
+        value = self.evaluate(node.expr, env)
+        if self.observation is not None:
+            self.observation.emit("expression", node, env=env)
+        return value
 
     def _evaluate_FnDef(self, node, env):
         node.closure = env  # Capture current environment
@@ -1469,6 +1497,8 @@ class Interpreter:
         return node.value
 
     def _evaluate_Variable(self, node, env):
+        if self.observation is not None and self.observation.why is not None:
+            self.observation.why.read(node, env)
         return env.get(node.name)
 
     def _evaluate_BinaryExpr(self, node, env):
@@ -1485,6 +1515,10 @@ class Interpreter:
 
     def _evaluate_MemberAccess(self, node, env):
         obj = self.evaluate(node.obj, env)
+        if self.observation is not None and self.observation.offline:
+            if not (isinstance(obj, dict) or (type(obj) is list and node.member in {"length", "size"})):
+                from .observation.path import MissingRecord
+                raise MissingRecord()
         if isinstance(obj, AgentRuntime):
             if self._consensus_vote_query_depth > 0 and node.member in {"think", "memory"}:
                 self._forbid_consensus_vote_side_effect(f"AgentRuntime.{node.member}")
@@ -1544,7 +1578,12 @@ class Interpreter:
             value = self.evaluate(node.value, env)
             if isinstance(obj, dict):
                 obj[node.member] = value
+                if self.observation is not None:
+                    self.observation.emit("member_write", node, value, env=env)
                 return value
+            if self.observation is not None and self.observation.offline:
+                from .observation.path import MissingRecord
+                raise MissingRecord()
             try:
                 setattr(obj, node.member, value)
             except GuardMutationError:
@@ -1732,18 +1771,24 @@ class Interpreter:
             return removed
 
         if isinstance(node, SpawnExpr):
+            if self.observation is not None:
+                self.observation.emit("spawn_attempt", node)
             self.forbid_subagent_side_effect("spawn")
             if self.integrate_depth > 0:
                 raise IntegrateIsolationViolation("spawn is forbidden inside integrate transaction")
             return self.spawn_actor(node, env)
 
         if isinstance(node, AwaitExpr):
+            if self.observation is not None:
+                self.observation.emit("await_attempt", node)
             self.forbid_subagent_side_effect("await")
             if self.integrate_depth > 0:
                 raise IntegrateIsolationViolation("await is forbidden inside integrate transaction")
             raise RuntimeError("await is a durable suspension point; use interpret_async()")
 
         if isinstance(node, SuspendExpr):
+            if self.observation is not None:
+                self.observation.emit("suspend_attempt", node)
             self.forbid_subagent_side_effect("suspend")
             if self.integrate_depth > 0:
                 raise IntegrateIsolationViolation("suspend is forbidden inside integrate transaction")
@@ -1759,6 +1804,8 @@ class Interpreter:
             raise RuntimeError(f"migrate is a durable suspension point; use interpret_async() for migration to {target}")
 
         if isinstance(node, SendStmt):
+            if self.observation is not None:
+                self.observation.emit("send_attempt", node)
             self.check_send_context()
             receiver = self.evaluate(node.receiver, env)
             receiver_name = self.receiver_name(receiver)
@@ -1767,6 +1814,8 @@ class Interpreter:
             return self.send_message(sender, receiver_name, node.method, args)
 
         if isinstance(node, ReceiveBlock):
+            if self.observation is not None:
+                self.observation.emit("receive_attempt", node)
             return self.runtime.actor.evaluate_receive(node, env)
 
         if isinstance(node, RejectStmt):
@@ -1837,6 +1886,8 @@ class Interpreter:
             prompt_hash = hashlib.sha256(prompt_text.encode("utf-8")).hexdigest()
 
             event = self.next_history_event("llm_call")
+            if self.observation is not None:
+                self.observation.model(node, event, prompt_hash)
             if event is not None:
                 return event.get("result")
 
@@ -2152,6 +2203,8 @@ class Interpreter:
         events in linear order, then consume and verify dream_completed. The
         canonical result returned to user code is always the recorded event result.
         """
+        if self.observation is not None:
+            self.observation.emit("dream_start", node)
         scenario = self.evaluate(node.scenario, env) if node.scenario else None
         config = {k: self.evaluate(v, env) for k, v in (node.config or {}).items()}
         parent_history_hash = self._history_prefix_hash()
@@ -2202,6 +2255,8 @@ class Interpreter:
             self.dream_audit.append(event)
             self.emit_runtime_event(event, env)
 
+        if self.observation is not None:
+            self.observation.emit("dream_completed", node)
         if node.integration_clause:
             integration_env = Environment(env)
             integration_env.define("dream_result", result)
@@ -2328,6 +2383,24 @@ class Interpreter:
         return True
 
     def evaluate_integrate(self, node: IntegrateBlock, env: Environment) -> Any:
+        observer = self.observation
+        if observer is None:
+            return self._integrate(node, env)
+        previous = observer.transaction
+        observer.transaction = observer.total
+        observer.emit("transaction_start", node)
+        try:
+            value = self._integrate(node, env)
+        except Exception:
+            observer.emit("transaction_failed", node)
+            raise
+        else:
+            observer.emit("transaction_commit", node)
+            return value
+        finally:
+            observer.transaction = previous
+
+    def _integrate(self, node: IntegrateBlock, env: Environment) -> Any:
         if self.integrate_i2_skeleton_enabled:
             return self.evaluate_integrate_i2_skeleton(node, env)
 
@@ -2349,6 +2422,8 @@ class Interpreter:
             self.restore_agent_state(env, agent_snapshots)
             self.restore_durable_log_state(log_snapshot)
             self.restore_cognitive_state(cognitive_snapshot)
+            if self.observation is not None:
+                self.observation.emit("rollback", node)
 
         self.integrate_depth += 1
         tx_env = Environment(env)
@@ -2457,6 +2532,8 @@ class Interpreter:
         if self.integrate_i2_skeleton_depth > 0:
             raise IntegrateIsolationViolation("nested integrate is forbidden inside Alpha3g I2 integrate skeleton")
         if self.runtime_mode == RuntimeMode.REPLAY:
+            if self.observation is not None:
+                self.observation.gap(node)
             return self.replay_integrate_i4_event(node, env)
         if self.runtime_mode != RuntimeMode.LIVE:
             raise IntegrateIsolationViolation("Alpha3g I2/I3 integrate path supports only LIVE and REPLAY modes")
@@ -2513,6 +2590,8 @@ class Interpreter:
                 overlay.discard()
             except StateOverlayError:
                 pass
+            if self.observation is not None:
+                self.observation.emit("rollback", node)
             self.last_integrate_write_set = None
             self.execution_history.append(event)
             self.emit_runtime_event(event, env)
@@ -2792,6 +2871,8 @@ class Interpreter:
             raise ReplayIntegrityError("REPLAY_INTEGRITY_ERROR: integrate pre_state_hash mismatch")
 
         if event_type == "integrate_aborted":
+            if self.observation is not None:
+                self.observation.emit("recorded_rollback", node)
             self._applied_integrate_replay_indices.add(event_index)
             self.last_integrate_write_set = None
             if self.runtime.replay.get_verified_replay():
@@ -4505,6 +4586,8 @@ class Interpreter:
             # A value drawn inside a transaction leaves the record when the transaction rolls back, and a replay
             # would then serve it a later draw: refused in either transaction path, as the contract says (K1).
             raise IntegrateIsolationViolation(f"{name} is forbidden inside integrate transaction")
+        if self.observation is not None and self.observation.offline:
+            return self.runtime.replay.execute_side_effect(name, args, recorded_only=True)
         return self.runtime.replay.execute_side_effect(name, args, live=live)
 
     def peek_next_history_event(self) -> Optional[Dict[str, Any]]:
@@ -4516,7 +4599,12 @@ class Interpreter:
     def execute_block(self, statements: List[Node], env: Environment) -> Any:
         result = None
         for stmt in statements:
-            result = self.evaluate(stmt, env)
+            try:
+                result = self.evaluate(stmt, env)
+            except Exception as exc:
+                if self.observation is not None and not isinstance(exc, ReturnException):
+                    self.observation.fault(stmt, exc)
+                raise
         return result
 
     def interpret_async(self, node: Node):
@@ -4531,7 +4619,12 @@ class Interpreter:
             if isinstance(node, Program):
                 result = None
                 for stmt in node.statements:
-                    result = yield from self.evaluate_async(stmt, self.global_env)
+                    try:
+                        result = yield from self.evaluate_async(stmt, self.global_env)
+                    except Exception as exc:
+                        if self.observation is not None and not isinstance(exc, ReturnException):
+                            self.observation.fault(stmt, exc)
+                        raise
                     self.runtime.replay.settle()
                 return result
             result = yield from self.evaluate_async(node, self.global_env)
@@ -4544,7 +4637,12 @@ class Interpreter:
     def execute_block_async(self, statements: List[Node], env: Environment):
         result = None
         for stmt in statements:
-            result = yield from self.evaluate_async(stmt, env)
+            try:
+                result = yield from self.evaluate_async(stmt, env)
+            except Exception as exc:
+                if self.observation is not None and not isinstance(exc, ReturnException):
+                    self.observation.fault(stmt, exc)
+                raise
         return result
 
     def evaluate_async(self, node: Node, env: Environment):
@@ -4553,6 +4651,8 @@ class Interpreter:
         if isinstance(node, LetStmt):
             value = yield from self.evaluate_async(node.value, env)
             env.define(node.name, value)
+            if self.observation is not None:
+                self.observation.emit("let", node, value, env=env)
             return value
 
         if isinstance(node, AssignStmt):
@@ -4564,10 +4664,15 @@ class Interpreter:
                 raise PolicyCompilationError("Policy guard cannot assign to an existing environment variable")
             value = yield from self.evaluate_async(node.value, env)
             env.set(node.target, value)
+            if self.observation is not None:
+                self.observation.emit("assign", node, value, env=env)
             return value
 
         if isinstance(node, ExprStmt):
-            return (yield from self.evaluate_async(node.expr, env))
+            value = (yield from self.evaluate_async(node.expr, env))
+            if self.observation is not None:
+                self.observation.emit("expression", node, env=env)
+            return value
 
         if isinstance(node, Literal):
             return node.value
@@ -4579,6 +4684,8 @@ class Interpreter:
             return {"value": node.value, "unit": node.unit, "original": node.original}
 
         if isinstance(node, Variable):
+            if self.observation is not None and self.observation.why is not None:
+                self.observation.why.read(node, env)
             return env.get(node.name)
 
         if isinstance(node, AssertStmt):
@@ -4606,6 +4713,8 @@ class Interpreter:
             prompt_hash = hashlib.sha256(prompt_text.encode("utf-8")).hexdigest()
 
             event = self.next_history_event("llm_call")
+            if self.observation is not None:
+                self.observation.model(node, event, prompt_hash)
             if event is not None:
                 return event.get("result")
 
@@ -4658,18 +4767,24 @@ class Interpreter:
             return removed
 
         if isinstance(node, SpawnExpr):
+            if self.observation is not None:
+                self.observation.emit("spawn_attempt", node)
             self.forbid_subagent_side_effect("spawn")
             if self.integrate_depth > 0:
                 raise IntegrateIsolationViolation("spawn is forbidden inside integrate transaction")
             return self.spawn_actor(node, env, async_mode=True)
 
         if isinstance(node, AwaitExpr):
+            if self.observation is not None:
+                self.observation.emit("await_attempt", node)
             self.forbid_subagent_side_effect("await")
             if self.integrate_depth > 0:
                 raise IntegrateIsolationViolation("await is forbidden inside integrate transaction")
             return (yield from self.await_expression(node, env))
 
         if isinstance(node, SuspendExpr):
+            if self.observation is not None:
+                self.observation.emit("suspend_attempt", node)
             self.forbid_subagent_side_effect("suspend")
             if self.integrate_depth > 0:
                 raise IntegrateIsolationViolation("suspend is forbidden inside integrate transaction")
@@ -4685,6 +4800,8 @@ class Interpreter:
             return (yield from self.runtime.actor.request_migration_async(node, env, target))
 
         if isinstance(node, SendStmt):
+            if self.observation is not None:
+                self.observation.emit("send_attempt", node)
             self.check_send_context()
             receiver = yield from self.evaluate_async(node.receiver, env)
             receiver_name = self.receiver_name(receiver)
@@ -4694,6 +4811,8 @@ class Interpreter:
             return self.send_message(self.current_actor_name(env), receiver_name, node.method, args)
 
         if isinstance(node, ReceiveBlock):
+            if self.observation is not None:
+                self.observation.emit("receive_attempt", node)
             actor_name = self.current_actor_name(env)
 
             replay_event = self.peek_next_history_event()
@@ -4705,6 +4824,8 @@ class Interpreter:
                 except MailboxWaitValidationError as exc:
                     raise RuntimeError(f"DURABLE_MAILBOX_REPLAY_INTEGRITY: {exc}") from exc
                 event = self.next_history_event("message_received")
+                if self.observation is not None:
+                    self.observation.emit("message_received", node)
                 handled, result = self._handle_p3cn1_mailbox_message(message, actor_name)
                 if handled:
                     return result
@@ -4716,6 +4837,8 @@ class Interpreter:
                 except MailboxWaitValidationError as exc:
                     raise RuntimeError(f"DURABLE_MAILBOX_REPLAY_INTEGRITY: {exc}") from exc
                 self.next_history_event("receive_timeout")
+                if self.observation is not None:
+                    self.observation.emit("receive_timeout", node)
                 return (yield from self.execute_block_async(node.else_body, Environment(env))) if node.else_body else None
             if self.runtime_mode == RuntimeMode.REPLAY and replay_event is not None:
                 if replay_event.get("type") in {
@@ -4741,6 +4864,8 @@ class Interpreter:
                     event = {"type": "receive_timeout", "actor": actor_name, "timeout": timeout_value}
                     self.execution_history.append(event)
                     self.actor_log.append(event)
+                    if self.observation is not None:
+                        self.observation.emit("receive_timeout", node)
                     return (yield from self.execute_block_async(node.else_body, Environment(env))) if node.else_body else None
                 if injected is not None:
                     expected = getattr(self, "_durable_mailbox_wait_injected_message", None)
@@ -4752,6 +4877,8 @@ class Interpreter:
                     event = {"type": "receive_timeout", "actor": actor_name, "timeout": timeout_value}
                     self.execution_history.append(event)
                     self.actor_log.append(event)
+                    if self.observation is not None:
+                        self.observation.emit("receive_timeout", node)
                     return (yield from self.execute_block_async(node.else_body, Environment(env))) if node.else_body else None
                 return None
             if getattr(self, "_durable_mailbox_wait_enabled", False):
@@ -4760,6 +4887,8 @@ class Interpreter:
                     raise RuntimeError("DURABLE_GHOST_MAILBOX_CONSUMPTION")
             message = mailbox.pop(0)
             self.execution_history.append({"type": "message_received", "actor": actor_name, "message": detached(message)})
+            if self.observation is not None:
+                self.observation.emit("message_received", node)
             handled, result = self._handle_p3cn1_mailbox_message(message, actor_name)
             if handled:
                 return result
@@ -4793,7 +4922,10 @@ class Interpreter:
 
         if isinstance(node, IfStmt):
             condition = yield from self.evaluate_async(node.condition, env)
-            if self.is_truthy(condition):
+            taken = self.is_truthy(condition)
+            if self.observation is not None:
+                self.observation.emit("branch", node, env=env, taken=taken)
+            if taken:
                 return (yield from self.execute_block_async(node.then_body, Environment(env)))
             if node.else_body:
                 return (yield from self.execute_block_async(node.else_body, Environment(env)))
@@ -4801,6 +4933,8 @@ class Interpreter:
 
         if isinstance(node, ReturnStmt):
             value = yield from self.evaluate_async(node.value, env) if node.value else None
+            if self.observation is not None:
+                self.observation.emit("return", node, value, env=env)
             raise ReturnException(value)
 
         # Everything else falls back to the stable synchronous interpreter.
@@ -5966,6 +6100,8 @@ class Interpreter:
                 self._forbid_consensus_vote_side_effect(fn_name)
 
             if fn_name in self.deterministic_side_effects:
+                if self.observation is not None:
+                    self.observation.emit("effect_request", node)
                 return self.execute_side_effect(fn_name, args)
 
             if self.runtime.memory.session is not None and fn_name in {
@@ -5973,7 +6109,12 @@ class Interpreter:
                     "search_knowledge"}:
                 memory = self.runtime.memory
                 if fn_name == "tool":
-                    return memory.invoke_tool(args, env)
+                    if self.observation is not None:
+                        self.observation.emit("tool_request", node)
+                    response = memory.invoke_tool(args, env)
+                    if self.observation is not None:
+                        self.observation.emit("tool_response", node)
+                    return response
                 if fn_name == "know":
                     return memory.know(args)
                 if fn_name == "search_knowledge":
@@ -5997,6 +6138,8 @@ class Interpreter:
             if callable(val) and not isinstance(val, FnDef):
                 return self._call_host_callable(val, args, env)
             if isinstance(val, FnDef):
+                if self.observation is not None:
+                    return self.call_function(val, args, env, site=node)
                 return self.call_function(val, args, env)
             if isinstance(val, AgentRuntime):
                 if args:
@@ -6114,6 +6257,11 @@ class Interpreter:
         data work, and any other host function is an effect the program cannot
         see into.
         """
+        if self.observation is not None and self.observation.offline:
+            from .durable_profile import PURE_BUILTINS
+            if fn != self._print and not any(fn is BUILTINS.get(name) for name in PURE_BUILTINS):
+                from .observation.path import MissingRecord
+                raise MissingRecord()
         while getattr(fn, "__name__", None) == "__call__" and callable(getattr(fn, "__self__", None)):
             fn = fn.__self__  # ``f.__call__`` is ``f``
         numeric = NUMERIC_NAMES.get(id(fn))
@@ -6157,7 +6305,8 @@ class Interpreter:
         recorded and replayed like a call by its own name, never drawn again (review N)."""
         return next((name for name in sorted(self.deterministic_side_effects) if BUILTINS.get(name) is value), None)
 
-    def call_function(self, fn_def: FnDef, args: List[Any], env: Environment, agent: Optional[AgentRuntime] = None) -> Any:
+    def call_function(self, fn_def: FnDef, args: List[Any], env: Environment,
+                      agent: Optional[AgentRuntime] = None, *, site: Optional[Node] = None) -> Any:
         if len(args) != len(fn_def.params):
             raise RuntimeError(f"Expected {len(fn_def.params)} arguments, got {len(args)}")
 
@@ -6175,11 +6324,16 @@ class Interpreter:
         for param, arg in zip(fn_def.params, args):
             func_env.define(param, arg)
 
+        observer = self.observation
+        if observer is not None:
+            observer.enter(fn_def, site)
         try:
-            result = self.execute_block(fn_def.body, func_env)
-            return result
+            return self.execute_block(fn_def.body, func_env)
         except ReturnException as e:
             return e.value
+        finally:
+            if observer is not None:
+                observer.leave(fn_def)
 
 
 # Common node execution has one owner; exact-class dispatch never grants

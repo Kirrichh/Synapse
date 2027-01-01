@@ -1,3 +1,4 @@
+import { InvocationSummary } from "./InvocationSummary";
 import { useEffect, useState } from "react";
 import { useApplication } from "../application/useApplication";
 import { canonicalCommandText } from "../contracts/jcs";
@@ -11,11 +12,14 @@ type Pending = Extract<ApplicationResult, { intents: unknown }>;
 export function ApplicationPanel({ connected }: { connected: boolean }) {
   const model = useApplication(connected);
   const [selection, setSelection] = useState("");
-  const [observed, setObserved] = useState<Observation | null>(null);
+  const [inspected, setObserved] = useState<{ grantId: string; record: Observation } | null>(null);
   const [pending, setPending] = useState<Pending | null>(null);
   const [outcome, setOutcome] = useState<ApplicationResult | null>(null);
   const [connectionObserved, setConnectionObserved] = useState(false);
   const grant = model.grants.find(item => item.grant_id === selection);
+  const observed = connected && grant?.grant_id === inspected?.grantId && grant && inspected
+    && grant.methods.includes("invocation.inspect") && grant.objects.includes(inspected.record.invocation_id)
+    ? inspected.record : null;
   useEffect(() => { setSelection(""); setObserved(null); setPending(null); setOutcome(null); setConnectionObserved(false); }, [model.grants]);
 
   async function inspect(id: string) {
@@ -29,7 +33,7 @@ export function ApplicationPanel({ connected }: { connected: boolean }) {
           || health.type !== "delivery.data" || !("core" in health.payload)) throw new ApplicationError("PROTOCOL_ERROR");
       return { record: record.payload, responding: health.payload.core === "RESPONDING" };
     });
-    if (result) { setObserved(result.record); setConnectionObserved(result.responding); }
+    if (result) { setObserved({ grantId: grant.grant_id, record: result.record }); setConnectionObserved(result.responding); }
   }
   async function loadPending(after?: string) {
     if (!grant) return;
@@ -81,7 +85,8 @@ export function ApplicationPanel({ connected }: { connected: boolean }) {
     {observed && <div>
       {connectionObserved && <p>The core responded at the last refresh. This does not establish that the invocation is running.</p>}
       <p>{observed.invocation_id}: {observed.state}. Cancellation requested: {observed.cancel_requested ? "yes" : "no"}.</p>
-      {observed.state === "TERMINAL" && <details><summary>Retained owner record</summary><pre>{observed.record}</pre></details>}
+      {observed.state === "TERMINAL" && <InvocationSummary key={observed.revision}
+        invocation={observed.invocation_id} record={observed.record} />}
       <button disabled={model.busy || observed.cancel_requested || !grant?.methods.includes("invocation.cancel")}
         onClick={() => void cancel()}>Request cancellation</button>
     </div>}

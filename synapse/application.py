@@ -97,6 +97,7 @@ class DurableRunRequest:
     #: A ``synapse.memory_points.MemorySessionFactory`` bound by the canonical
     #: launch. It selects the durable cognitive profile.
     memory: Any = None
+    observation: Any = None
 
 
 @dataclass(frozen=True)
@@ -2600,6 +2601,7 @@ def execute_durable_run(request: DurableRunRequest, *, stdin: TextIO | None = No
                                                         history=[]))
             interpreter.durable_checkpoint = _cognitive.cognitive_checkpoint(interpreter, artifact_path=artifact_path,
                                                                    base=base, state=state)
+            interpreter.observation = request.observation
             flow = interpreter.interpret_async(ast)
             result = _cognitive.settle_cognitive(lambda: next(flow), interpreter=interpreter, artifact_path=artifact_path,
                                        base=base, state=state, recorded_output=None)
@@ -2610,6 +2612,7 @@ def execute_durable_run(request: DurableRunRequest, *, stdin: TextIO | None = No
         interpreter._durable_mailbox_wait_enabled = True
         interpreter.source_code = source_code
         _apply_initial_bindings(interpreter, initial_bindings)
+        interpreter.observation = request.observation
         flow = interpreter.interpret_async(ast)
         try:
             status = next(flow)

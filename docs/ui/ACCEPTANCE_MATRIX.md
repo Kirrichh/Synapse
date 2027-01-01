@@ -1,5 +1,7 @@
 # Acceptance scenario matrix
 
+[Inspect summary checks](../EXECUTION_OBSERVATION.md#desktop-and-verification) exercise output metadata, unavailable verification, identity mismatch, malformed input and default redaction. These component checks leave full scenario verdicts unchanged.
+
 Version 1.0. Complete end-to-end verdict: **all 44 scenarios NOT_RUN**. Control, invocation application and installed Windows portions now have evidence; this is not a full scenario pass.
 
 [Specification section 15](SYNAPSE_UI_BRIDGE_SPEC_V1.md#15-acceptance) owns the full expected behavior. AC identifiers retain the original case numbers; titles below are navigation labels, not reduced test requirements.

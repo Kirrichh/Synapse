@@ -276,15 +276,22 @@ class ReplayEngine:
             )
         return self._consume(index)
 
-    def execute_side_effect(self, name: str, args: List[Any], *, live=None) -> Any:
+    def execute_side_effect(self, name: str, args: List[Any], *, live=None, recorded_only=False) -> Any:
         identity = effect_arguments(name, args)
         event = self.next_history_event("side_effect", name=name)
         if event is not None:
-            if name in BOUND_EFFECTS and event.get("args") != identity:
+            if (recorded_only or name in BOUND_EFFECTS) and event.get("args") != identity:
                 raise ReplayIntegrityError(f"side effect arguments changed: {name}")
             if name == "run_syn" and "error" in event:
                 raise RuntimeError(event["error"])
+            if recorded_only and "result" not in event:
+                from ..observation.path import MissingRecord
+                raise MissingRecord()
             return detached(event.get("result"))
+
+        if recorded_only:
+            from ..observation.path import MissingRecord
+            raise MissingRecord()
 
         # Cache-only registries take precedence over even a host-supplied handler.
         operation = self.builtins.get(name, live)

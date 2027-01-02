@@ -259,3 +259,54 @@ def test_mailbox_evidence_requires_a_recorded_resolution(durable, timeout):
     assert outcome["status"] == "COMPLETED" and outcome["output"] == "MATCH"
     assert outcome["counts"]["receive_timeout" if timeout else "message_received"] == 1
     assert path.read_bytes() == before
+
+
+def test_exception_origin_survives_nested_callers_without_duplicate_faults(durable):
+    program = """fn broken() {
+    assert false, "private failure detail"
+    print(1)
+}
+fn middle() {
+    broken()
+    print(2)
+}
+fn caller(run) {
+    if run {
+        middle()
+    }
+    print(3)
+}
+caller(false)
+caller(true)
+print(4)
+"""
+    artifact = load(durable(program, status=1)).artifact
+    original = reconstruct(artifact)
+    fault, = [e for e in original["events"] if e["kind"] == "exception"]
+    assert (fault["call"], fault["line"]) == (4, 2)
+    for target, call, site in [(3, 4, None), (7, 3, 6), (13, 2, 11), (17, 0, 16)]:
+        result = reconstruct(artifact, why=target, call=call, lines=[target], limit=0)
+        assert result["status"] == "STOPPED" and result["why"]["coverage"] == "PARTIAL"
+        answer, = result["why"]["calls"]
+        assert answer["reason"] == "EXCEPTION" and answer["call"] == call
+        witness = answer["witness"]
+        assert (witness["call"], witness["line"], witness["index"]) == (4, 2, fault["index"])
+        if site is None:
+            assert "propagated_at" not in witness
+        else:
+            assert witness["propagated_at"]["line"] == site and witness["propagated_at"]["call"] == call
+        assert result["fingerprint"] == original["fingerprint"] and result["counts"]["exception"] == 1
+        assert "private failure detail" not in json.dumps(result)
+    earlier, failed = reconstruct(artifact, why=13)["why"]["calls"]
+    assert earlier["reason"] == "EXECUTED" and earlier["call"] == 1
+    assert failed["witness"]["propagated_at"]["guards"][0]["line"] == 10
+
+
+def test_unwind_at_a_missing_effect_is_a_replay_boundary(durable):
+    source = "fn read_clock() {\n    return time()\n}\nread_clock()\nprint(7)\n"
+    artifact = load(durable(source)).artifact
+    artifact["replay_state"]["execution_history"].clear()
+    result = reconstruct(artifact, why=5)
+    assert result["status"] == "MISSING_RECORD" and result["counts"]["replay_boundary"] == 1
+    assert "exception" not in result["counts"]
+    assert result["why"]["calls"] == [{"call": 0, "reason": "UNDETERMINED"}]

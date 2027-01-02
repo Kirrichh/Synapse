@@ -111,12 +111,16 @@ class ExecutionPath:
         self.frames.pop()
 
     def fault(self, node, error):
-        if self.last_error is not error:
-            if isinstance(error, MissingRecord):
-                self.emit("replay_boundary", node)
-            else:
-                self.emit("exception", node, exception=type(error).__name__)
-            self.last_error = error
+        if self.last_error is error:
+            # The same exception crosses several blocks and calls. Its origin is one path event.
+            if self.why is not None and not isinstance(error, MissingRecord):
+                self.why.propagate_exception(self.frames[-1], node)
+            return
+        if isinstance(error, MissingRecord):
+            self.emit("replay_boundary", node)
+        else:
+            self.emit("exception", node, exception=type(error).__name__)
+        self.last_error = error
 
     def model(self, node, event, prompt_hash):
         self.emit("model_request", node)

@@ -36,6 +36,7 @@ class LineQuery:
         self.guards = {}
         self._index(tree, None, ())
         self.frames = {}
+        self.exception_site = None
         self.answers = []
         self.total = 0
         self.writes = WeakKeyDictionary()
@@ -95,6 +96,9 @@ class LineQuery:
         kind, call = event["kind"], event["call"]
         if kind == "call":
             self._open(node, call)
+        elif kind == "exception":
+            # The failing call may be outside the query's selected frame.
+            self.exception_site = _site(event)
         frame = self.frames.get(call)
         if frame is not None:
             if node is self.target and kind not in ("exception", "skipped_body", "replay_boundary"):
@@ -110,6 +114,15 @@ class LineQuery:
             scope = self._scope(env, name)
             if scope is not None:
                 self.writes.setdefault(scope, {})[name] = _site(event)
+
+    def propagate_exception(self, call, node):
+        frame = self.frames.get(call)
+        if frame is None or self.exception_site is None:
+            return
+        if frame.get("exception", {}).get("index") == self.exception_site["index"]:
+            return  # Keep the innermost statement reached in this frame.
+        site = {"call": call, "line": node.line, "column": node.column, **self._context(frame, node)}
+        frame["exception"] = {**self.exception_site, "propagated_at": site}
 
     def _finish(self, call):
         frame = self.frames.pop(call)

@@ -11,8 +11,8 @@ import sys
 import tempfile
 
 from .. import application as app, ast
-from ..durable_profile import MEMORY_BUILTINS, validate_cognitive_program
-from .causes import LineQuery, nodes
+from ..durable_profile import MEMORY_BUILTINS, _walk, validate_cognitive_program
+from .causes import LineQuery
 from .path import ExecutionPath, MissingRecord
 
 
@@ -38,18 +38,18 @@ def _engine(artifact, tree):
     return engine
 
 
-def reconstruct(artifact, *, lines=(), limit=100, start=0, values=False, why=None, call=None):
+def reconstruct(artifact, *, lines=(), limit=100, start=0, stop=None, values=False, why=None, call=None, column=None):
     if artifact.get("memory") is not None:
         return {"status": "MEMORY_BOUND"}
     tree = app.compile_to_ast(artifact["source"]["content"])
-    for node in nodes(tree):
+    for node in _walk(tree):
         if isinstance(node, (ast.MemoryPalaceDef, ast.ConsolidateStmt)) or (
                 isinstance(node, ast.CallExpr) and isinstance(node.callee, ast.Variable)
                 and node.callee.name in MEMORY_BUILTINS):
             return {"status": "EXTERNAL_SESSION_REQUIRED"}
     engine = _engine(artifact, tree)
-    observed = ExecutionPath(offline=True, lines=lines, limit=limit, start=start, values=values,
-                             why=LineQuery(tree, why, call) if why else None)
+    observed = ExecutionPath(offline=True, lines=lines, limit=limit, start=start, stop=stop, values=values,
+                             why=LineQuery(tree, why, call, column) if why else None)
     engine.observation = observed
     history = artifact["replay_state"]["execution_history"]
     flow = engine.interpret_async(tree)

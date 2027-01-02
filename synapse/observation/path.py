@@ -34,9 +34,10 @@ def preview(value, depth=0):
 
 
 class ExecutionPath:
-    def __init__(self, *, offline=False, limit=0, start=0, lines=(), values=False, why=None):
+    def __init__(self, *, offline=False, limit=0, start=0, stop=None, lines=(), values=False, why=None):
         self.offline = offline
         self.limit, self.lines, self.start = limit, set(lines), start
+        self.stop = stop
         self.preview_bytes = MAX_PREVIEWS if values and lines else 0
         self.why = why
         self.events = []
@@ -51,7 +52,7 @@ class ExecutionPath:
         self.transaction = None
         self.last_error = None
 
-    def emit(self, kind, node, value=_MISSING, *, env=None, **data):
+    def emit(self, kind, node, value=_MISSING, *, env=None, receiver=None, site=None, **data):
         line, column = node.line, node.column
         index = self.total
         self.total += 1
@@ -73,9 +74,10 @@ class ExecutionPath:
             return
         selected = not self.lines or line in self.lines
         key = (kind, line, column)
-        if selected:
+        if selected or self.why is not None:
             self._visits[key] += 1
-        selected = selected and index >= self.start
+        in_range = index >= self.start and (self.stop is None or index < self.stop)
+        selected = selected and in_range
         if selected:
             self._selected += 1
         keep = selected and len(self.events) < self.limit
@@ -86,7 +88,7 @@ class ExecutionPath:
         if self.transaction is not None:
             event.update(transaction=self.transaction, scope="ATTEMPT")
         if self.why is not None:
-            self.why.observe(node, event, env)
+            self.why.observe(node, event, env, in_range=in_range, receiver=receiver, site=site)
         if keep:
             if value is not _MISSING and self.preview_bytes:
                 sample = preview(value)
@@ -98,13 +100,13 @@ class ExecutionPath:
                     event["value_omitted"] = True
             self.events.append(event)
 
-    def enter(self, fn, site):
+    def enter(self, fn, site, env=None):
         parent = self.frames[-1]
         self.frames.append(self.counts["call"] + 1)
         if site is None:
-            self.emit("call", fn, parent=parent)
+            self.emit("call", fn, env=env, parent=parent)
         else:
-            self.emit("call", fn, parent=parent, caller_line=site.line, caller_column=site.column)
+            self.emit("call", fn, env=env, site=site, parent=parent, caller_line=site.line, caller_column=site.column)
 
     def leave(self, fn):
         self.emit("leave", fn)

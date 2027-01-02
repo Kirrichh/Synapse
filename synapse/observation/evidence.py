@@ -8,7 +8,8 @@ import re
 
 from .. import application
 from ..agents.codec import canonical_bytes, decode_json
-from ..agents.invocation_observation import InvocationObservation
+from ..agents.invocation_observation import _observed_item
+from ..agents.policy import AgentFailureCode
 from ..agents.retention import InvocationStore
 
 _INVOCATION_EVENTS = frozenset({"PROCESS_STARTED", "PROCESS_FINISHED", "REMOTE_SEND_INTENT", "REMOTE_TASK",
@@ -72,23 +73,23 @@ class Evidence:
             "session_bound": value.get("memory") is not None, "output_lines": value["output_state"]["line_count"]}
 
 
-def _events(store, invocation_id, refs):
+def _events(db, invocation_id, refs):
     """Preserve log order. Pending calls have no terminal evidence set to corroborate these rows."""
-    with store.connect() as db:
-        events = []
-        digest = hashlib.sha256()
-        count = 0
-        for seq, payload in db.execute("SELECT sequence,payload FROM events WHERE invocation_id=? ORDER BY sequence",
-                                      (invocation_id,)):
-            check(seq == count)
-            if refs is not None:
-                check(sha(payload) in refs)
-            digest.update(hashlib.sha256(payload).digest())
-            if count < MAX_EVENTS:
-                kind = decode_json(payload).get("kind")
-                events.append({"sequence": seq, "kind": kind if kind in _INVOCATION_EVENTS else "OTHER",
-                               "evidence": sha(payload)})
-            count += 1
+    events = []
+    digest = hashlib.sha256()
+    count = 0
+    for seq, payload in db.execute("SELECT sequence,payload FROM events WHERE invocation_id=? ORDER BY sequence",
+                                   (invocation_id,)):
+        check(seq == count)
+        identity = hashlib.sha256(payload).digest()
+        if refs is not None:
+            check(identity.hex() in refs)
+        digest.update(identity)
+        if count < MAX_EVENTS:
+            kind = decode_json(payload).get("kind")
+            events.append({"sequence": seq, "kind": kind if kind in _INVOCATION_EVENTS else "OTHER",
+                           "evidence": identity.hex()})
+        count += 1
     return events, count, digest.hexdigest()
 
 
@@ -97,24 +98,32 @@ def invocation(root, invocation_id):
     from .retained import attachments
     store = InvocationStore.open_existing(root)
     store.require_membership((invocation_id,))
-    observation = InvocationObservation(store).inspect(invocation_id)
+    with store.connect() as db:
+        db.execute("BEGIN")
+        # Use the owner's snapshot projection in the same read transaction as the events
+        # and timestamps. Older retained stores need no change-feed tables.
+        row = db.execute("SELECT binding,state,result,result_sha256,cancelled,started,finished "
+                         "FROM invocations WHERE id=?", (invocation_id,)).fetchone()
+        check(row is not None)
+        observation = _observed_item(invocation_id, row)
+        terminal = observation["state"] == "TERMINAL"
+        refs = None
+        if terminal:
+            binding, record = store.restore(invocation_id)
+            check(canonical_bytes(binding) == row[0] and canonical_bytes(record) == row[2])
+            refs = set(record.evidence_refs)
+        events, count, event_digest = _events(db, invocation_id, refs)
     card = {"kind": "invocation", "invocation_id": invocation_id, "state": observation["state"],
             "cancel_requested": observation["cancel_requested"], "origin": "INVOCATION_OWNER",
             "verification": "UNAVAILABLE", "internal_execution": "UNAVAILABLE"}
     result = Evidence(card)
-    with store.connect() as db:
-        started, finished = db.execute("SELECT started,finished FROM invocations WHERE id=?",
-                                       (invocation_id,)).fetchone()
-    card.update(started_at=started, finished_at=finished if observation["state"] == "TERMINAL" else None,
-                effect="UNAVAILABLE", revision=observation["revision"])
-    if observation["state"] != "TERMINAL":
-        events, count, _ = _events(store, invocation_id, None)
-        card.update(events=events, event_count=count, omitted=count-len(events),
-                    event_origin="ADAPTER_LOG", integrity="NO_TERMINAL_RECORD")
+    card.update(started_at=row[5], finished_at=row[6] if terminal else None, effect="UNAVAILABLE",
+                revision=observation["revision"], events=events, event_count=count, omitted=count-len(events),
+                event_origin="ADAPTER_LOG")
+    if not terminal:
+        card["integrity"] = "NO_TERMINAL_RECORD"
         return result
-    binding, record = store.restore(invocation_id)
     request = binding["request"]
-    refs = set(record.evidence_refs)
     check(sha(canonical_bytes(binding)) in refs and request["invocation_id"] == record.invocation_id == invocation_id)
     admission = binding["admission"]
     check(admission["profile_sha256"] == sha(canonical_bytes(binding["profile"]))
@@ -127,18 +136,17 @@ def invocation(root, invocation_id):
           and delivery.envelope_sha256 == request["envelope_sha256"]
           and delivery.information_sha256 == request.get("information_sha256")
           and delivery.information_byte_length == request.get("information_byte_length"))
-    events, count, event_digest = _events(store, invocation_id, refs)
     outputs = [{"schema": label(item.output_schema), "bytes": item.byte_length, "sha256": item.sha256}
                for item in record.outputs]
     card.update(request={"origin": "BOUND_REQUEST", "output_schema": label(request["required_output_profile"])},
                 authorization={"origin": "BOUND_ADMISSION", "evidence": admission["evidence_sha256"],
                                "effects": [label(v) for v in request["allowed_effects"]]},
-                record_sha256=observation["record_sha256"], event_origin="ADAPTER_LOG",
+                record_sha256=observation["result_sha256"],
                 integrity="CHECKED", attempt_id=label(request.get("attempt_id")), context_id=label(request["context_id"]),
                 transport=label(delivery.transport_name), execution_status=record.status.value,
                 process_started=delivery.process_started, profile=label(record.agent_profile_id),
                 capabilities=[label(v) for v in request["required_capabilities"]], task_bytes=delivery.task_byte_length,
-                events=events, event_count=count, omitted=count-len(events), outputs=outputs,
+                outputs=outputs,
                 evidence_count=len(refs), agent_report={"origin": "AGENT_REPORTED", "present": bool(
                     record.diagnostics or record.report.summary or record.report.failure_reason)})
     result.facts.update(inputs=(delivery.task_sha256, delivery.information_sha256,
@@ -149,7 +157,27 @@ def invocation(root, invocation_id):
                                 delivery.envelope_sha256, delivery.task_sha256, delivery.task_byte_length,
                                 delivery.information_sha256, delivery.information_byte_length)
     result.attachments = attachments(record.diagnostics)
+    failure = record.diagnostics.get("failure_code")
+    if isinstance(failure, str) and any(failure == code.value for code in AgentFailureCode):
+        result.facts["reported_failure"] = failure
     return result
+
+
+def expected_output(item):
+    """Answer only the delivery question in the retained contract, without decoding the payload."""
+    card = item.card
+    answer = {"subject": "REQUIRED_OUTPUT", "state": "UNDETERMINED", "internal_cause": "UNAVAILABLE"}
+    if card["state"] != "TERMINAL":
+        return answer
+    schema = card["request"]["output_schema"]
+    check(schema is not None)
+    matches = [output["sha256"] for output in card["outputs"] if output["schema"] == schema]
+    answer.update(schema=schema, matches=matches, execution_status=card["execution_status"],
+                  state="OUTPUT_RETAINED" if matches else "NO_RETAINED_OUTPUT",
+                  origin="INVOCATION_OWNER", evidence=card["record_sha256"])
+    if "reported_failure" in item.facts:
+        answer["reported_failure"] = {"origin": "RESULT_DIAGNOSTICS", "code": item.facts["reported_failure"]}
+    return answer
 
 
 def golden(path):

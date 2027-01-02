@@ -155,3 +155,104 @@ def test_explicit_gold_join_requires_worker_delivery_identity_not_just_an_attemp
     card = debug(*args)
     assert card["execution_status"] == "COMPLETED" and card["verification"] == "GOLD_NO_CANDIDATE"
     assert card["gold"]["worker_evidence"] and agent.calls == 1
+
+
+def test_snapshot_reuses_the_owner_validator_once_and_does_not_need_a_change_feed(tmp_path, debug, monkeypatch):
+    agent = ReferenceAdapter()
+    port, request, runtime = execution(tmp_path, (agent,))
+    port.execute(request=request, runtime=runtime)
+    root = port.evidence_root
+    original = InvocationStore.restore
+    seen = []
+
+    def count(store, invocation_id):
+        seen.append(invocation_id)
+        return original(store, invocation_id)
+
+    monkeypatch.setattr(InvocationStore, "restore", count)
+    current = debug("inspect", root, "--invocation", request.invocation_id)
+    assert seen == [request.invocation_id]
+    with InvocationStore(root).connect() as db:
+        db.execute("DROP TABLE observation_meta")
+    seen.clear()
+    legacy = debug("inspect", root, "--invocation", request.invocation_id)
+    assert legacy == current and seen == [request.invocation_id] and agent.calls == 1
+
+
+def test_snapshot_rejects_a_restore_from_a_different_revision(tmp_path, debug, monkeypatch):
+    from dataclasses import replace
+
+    port, request, runtime = execution(tmp_path, (ReferenceAdapter(),))
+    port.execute(request=request, runtime=runtime)
+    root = port.evidence_root
+    binding, record = InvocationStore.open_existing(root).restore(request.invocation_id)
+    other = replace(record, report=replace(record.report, summary="unrelated"))
+    monkeypatch.setattr(InvocationStore, "restore", lambda *args: (binding, other))
+    assert debug("inspect", root, "--invocation", request.invocation_id, expected=8) == {"error": "INVALID_EVIDENCE"}
+
+
+def test_output_question_uses_bound_schema_and_never_opens_an_agent(tmp_path, debug, monkeypatch):
+    agent = ReferenceAdapter()
+    port, request, runtime = execution(tmp_path, (agent,))
+    result = port.execute(request=request, runtime=runtime)
+    monkeypatch.setattr("synapse.observation.replay.isolated", lambda *a, **k: pytest.fail("unexpected replay"))
+    args = ("why", port.evidence_root, "--invocation", request.invocation_id, "--expected-output")
+    reply = debug(*args)
+    assert reply["why"]["state"] == "OUTPUT_RETAINED"
+    assert reply["why"]["schema"] == request.required_output_profile
+    assert reply["why"]["matches"] == [result.outputs[0].sha256]
+    assert reply["why"]["internal_cause"] == reply["record"]["verification"] == "UNAVAILABLE"
+    assert debug(*args, "--line", 1, expected=1)["error"] == "INVALID_SELECTION"
+    assert debug("why", port.evidence_root, "--expected-output", expected=1)["error"] == "INVALID_SELECTION"
+    assert debug("why", port.evidence_root, "--invocation", "missing", "--expected-output",
+                 expected=8) == {"error": "UNAVAILABLE"}
+    assert agent.calls == 1
+
+
+@pytest.mark.parametrize("failure, status", [("NETWORK_DENIED", "REFUSED"), ("TIMEOUT", "TIMEOUT")])
+def test_failure_code_is_a_report_not_independent_attribution(tmp_path, debug, failure, status):
+    from synapse.agents.policy import AgentFailureCode
+
+    class Closed(ReferenceAdapter):
+        def execute(self, request, runtime):
+            self.calls += 1
+            raise AgentExecutionError(AgentFailureCode(failure), "private message")
+
+    agent = Closed()
+    port, request, runtime = execution(tmp_path, (agent,))
+    port.execute(request=request, runtime=runtime)
+    answer = debug("why", port.evidence_root, "--invocation", request.invocation_id, "--expected-output")["why"]
+    assert answer["state"] == "NO_RETAINED_OUTPUT" and answer["execution_status"] == status
+    assert answer["reported_failure"] == {"origin": "RESULT_DIAGNOSTICS", "code": failure}
+    assert answer["internal_cause"] == "UNAVAILABLE"
+    assert "private" not in json.dumps(answer) and agent.calls == 1
+
+
+def test_pending_and_unrecognized_diagnostics_do_not_invent_a_cause(tmp_path, debug):
+    from dataclasses import replace
+    from synapse.agents.contracts import AgentExecutionStatus
+
+    class Unknown(ReferenceAdapter):
+        def execute(self, request, runtime):
+            result = super().execute(request, runtime)
+            return replace(result, status=AgentExecutionStatus.ERROR, outputs=(),
+                           diagnostics={"failure_code": "sensitive-private-information"})
+
+    for name, agent in [("interrupted", ReferenceAdapter(interrupted=True)), ("failed", Unknown())]:
+        location = tmp_path / name
+        location.mkdir()
+        port, request, runtime = execution(location, (agent,))
+        args = ("why", port.evidence_root, "--invocation", request.invocation_id, "--expected-output")
+        if agent.interrupted:
+            with pytest.raises(AgentExecutionError):
+                port.execute(request=request, runtime=runtime)
+            port.cancel(request.invocation_id)
+            response = debug(*args, expected=8)
+            assert response["why"]["state"] == "UNDETERMINED"
+            assert "execution_status" not in response["why"]
+        else:
+            port.execute(request=request, runtime=runtime)
+            response = debug(*args)
+            assert response["why"]["state"] == "NO_RETAINED_OUTPUT"
+        assert "reported_failure" not in response["why"] and "sensitive" not in json.dumps(response)
+        assert agent.calls == 1

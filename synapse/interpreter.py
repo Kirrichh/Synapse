@@ -1467,10 +1467,10 @@ class Interpreter:
         result = None
         for item in iterable:
             self._consume_loop_fuel()
-            if self.observation is not None:
-                self.observation.emit("iteration", node, env=env)
             loop_env = Environment(env)
             loop_env.define(node.var, item)
+            if self.observation is not None:
+                self.observation.emit("iteration", node, env=loop_env)
             result = self.execute_block(node.body, loop_env)
         if self.observation is not None:
             self.observation.emit("loop_end", node)
@@ -1498,7 +1498,7 @@ class Interpreter:
 
     def _evaluate_Variable(self, node, env):
         if self.observation is not None and self.observation.why is not None:
-            self.observation.why.read(node, env)
+            self.observation.why.bindings.read(node, env)
         return env.get(node.name)
 
     def _evaluate_BinaryExpr(self, node, env):
@@ -1536,6 +1536,8 @@ class Interpreter:
                 return getattr(obj, node.member)
             raise RuntimeError(f"Agent '{obj.name}' has no member or method '{node.member}'")
         elif isinstance(obj, dict):
+            if self.observation is not None and self.observation.why is not None:
+                self.observation.why.bindings.member_read(node, obj)
             return obj.get(node.member)
         elif isinstance(obj, list):
             if node.member == "length" or node.member == "size":
@@ -1579,7 +1581,7 @@ class Interpreter:
             if isinstance(obj, dict):
                 obj[node.member] = value
                 if self.observation is not None:
-                    self.observation.emit("member_write", node, value, env=env)
+                    self.observation.emit("member_write", node, value, env=env, receiver=obj)
                 return value
             if self.observation is not None and self.observation.offline:
                 from .observation.path import MissingRecord
@@ -4685,7 +4687,7 @@ class Interpreter:
 
         if isinstance(node, Variable):
             if self.observation is not None and self.observation.why is not None:
-                self.observation.why.read(node, env)
+                self.observation.why.bindings.read(node, env)
             return env.get(node.name)
 
         if isinstance(node, AssertStmt):
@@ -6326,7 +6328,7 @@ class Interpreter:
 
         observer = self.observation
         if observer is not None:
-            observer.enter(fn_def, site)
+            observer.enter(fn_def, site, func_env)
         try:
             return self.execute_block(fn_def.body, func_env)
         except ReturnException as e:

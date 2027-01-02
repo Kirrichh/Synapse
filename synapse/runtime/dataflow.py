@@ -245,6 +245,7 @@ class Executor:
 
     def __init__(self, host, stmt: synapse_ast.ParallelStmt, env, instance: str) -> None:
         self.host, self.graph, self.env, self.instance = host, analyse(stmt, builtin_in(env)), env, instance
+        self.observer, self.statement = getattr(host, 'observation', None), stmt
         names = self.graph.order
         self.version = {name: 0 for name in names}
         self.values: Dict[str, Dict[int, Any]] = {name: {} for name in names}
@@ -312,6 +313,8 @@ class Executor:
         recorded = self._recorded("dataflow_step", event, {key: event[key] for key in (
             "instance", "node", "attempt", "status", "reads", "version", "value")})
         self.steps.append(recorded)
+        if self.observer is not None:
+            self.observer.emit("parallel_result", self.graph.nodes[name], attempt=attempt, status=status)
 
     def _integrate(self, name, value, reads, events) -> None:
         self.version[name] += 1
@@ -346,6 +349,8 @@ class Executor:
         attempt, reads, events = self.attempts[name], self._current(name), self._event_count(name)
         scope = self._scope(reads)
         node = self.graph.nodes[name]
+        if self.observer is not None:
+            self.observer.emit("parallel_task", node, attempt=attempt)
         if not self.graph.calls[name]:
             started = self._ms()
             value = self.host.evaluate(node.expr, scope)
@@ -380,6 +385,8 @@ class Executor:
         future = self.pool.submit(self.host.runtime.memory.perform_parallel, entry["request"])
         entry["future"] = future
         ordinal = entry["request"]["ordinal"]
+        if self.observer is not None:
+            self.observer.emit("parallel_sent", self.graph.nodes[entry["node"]], attempt=entry["attempt"])
         future.add_done_callback(lambda done, ordinal=ordinal: self.completions.put((ordinal, done)))
 
     def _replaying(self) -> bool:
@@ -403,6 +410,8 @@ class Executor:
     def _next_completion(self, *, cancelled: bool = False) -> None:
         """Integrate the next answered call: the recorded one when replaying, the first the journal holds when live."""
         open_calls = self._open()
+        if self.observer is not None:
+            self.observer.emit("parallel_wait", self.statement, pending=len(open_calls))
         if self._replaying():
             upcoming = self.host.peek_history_event()
             ordinal = ((upcoming or {}).get("request") or {}).get("ordinal")

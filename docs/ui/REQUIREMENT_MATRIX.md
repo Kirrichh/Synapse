@@ -1,5 +1,7 @@
 # Requirement implementation matrix
 
+The [invocation summary](../EXECUTION_OBSERVATION.md#desktop-and-verification) uses the current read grant and delivery only. The existing access and delivery requirement statuses remain unchanged.
+
 Version 1.0. All 201 source requirement IDs are retained.
 
 Rows describe complete requirements, not just the control increment. Affected bootstrap rows are now **IN_PROGRESS**, with component evidence and remaining platform/owner work. Existing backend mechanisms remain foundations. The linked section contains the complete requirement; excerpts only aid navigation.

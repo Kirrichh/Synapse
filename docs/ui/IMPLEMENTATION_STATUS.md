@@ -1,5 +1,7 @@
 # UI implementation status
 
+The Inspect panel now derives a bounded execution summary from the existing granted record. [Component evidence](../EXECUTION_OBSERVATION.md#desktop-and-verification) covers private-field suppression and malformed input. Installed verification remains open.
+
 Version 1.1. Last updated: 2026-10-19.
 
 Current stage: **P1 — trusted application and bridge implementation in progress.**

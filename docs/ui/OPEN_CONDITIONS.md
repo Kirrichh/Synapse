@@ -1,5 +1,7 @@
 # Open conditions and findings
 
+The [Inspect summary](../EXECUTION_OBSERVATION.md#desktop-and-verification) reuses the authorized terminal record. It does not resolve OC-03 snapshot coverage, OC-04 stopping or OC-10 retention policy.
+
 Version 1.0. All 33 original conditions remain OPEN.
 
 [Specification section 16](SYNAPSE_UI_BRIDGE_SPEC_V1.md#16-open-condition-register) owns the conditions. OC numbers match its rows. Each is scoped to dependent capabilities; unrelated work can proceed.

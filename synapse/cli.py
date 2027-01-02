@@ -241,6 +241,8 @@ def _build_debug_parser() -> argparse.ArgumentParser:
     compare = sub.add_parser("compare")
     compare.add_argument("left_artifact")
     compare.add_argument("right_artifact")
+    from .observation.commands import register
+    register(sub, compare)
 
     status = sub.add_parser("status")
     status.add_argument("fork_id")
@@ -271,8 +273,14 @@ def run_debug_cli(
             return _debug_dispose(args, registry, stdout)
         if args.debug_cmd == "inject-event":
             return _debug_inject_event(args, registry, stdout)
-        if args.debug_cmd == "compare":
+        if args.debug_cmd == "compare" and not args.details:
+            if any(x is not None for x in (args.left_invocation, args.right_invocation, args.step, args.attempt,
+                                            args.left_path_record, args.right_path_record)):
+                raise CLIArgError("evidence options require --details")
             return _debug_compare(args, registry, stdout)
+        if args.debug_cmd in {"inspect", "trace", "why", "compare"}:
+            from .observation.commands import run
+            return run(args, stdout, stderr)
         if args.debug_cmd == "status":
             return _debug_status(args, registry, stdout)
         raise CLIArgError(f"unknown debug command: {args.debug_cmd}")
@@ -416,6 +424,15 @@ def _handle_run(args: argparse.Namespace) -> int:
             result = _durable_invalid_input()
             _render_durable_result(result)
             return result.exit_code
+        observation = None
+        if args.observe:
+            from .observation import records
+            from .observation.path import ExecutionPath
+            try:
+                build = records.build_id()
+                observation = ExecutionPath()
+            except OSError:
+                print("observation: build unavailable", file=sys.stderr)
         result = execute_durable_run(
             DurableRunRequest(
                 source_path=Path(args.file),
@@ -425,9 +442,15 @@ def _handle_run(args: argparse.Namespace) -> int:
                 input_file=None if input_from_stdin or args.input_file is None else Path(args.input_file),
                 input_from_stdin=input_from_stdin,
                 memory=memory,
+                observation=observation,
             ),
             stdin=sys.stdin,
         )
+        if observation is not None and "artifact_path" in result.public_payload:
+            try:
+                records.write(args.observe, Path(result.public_payload["artifact_path"]), observation, build)
+            except Exception:
+                print("observation: path record not written", file=sys.stderr)
         _render_durable_result(result)
         return result.exit_code
     if args.source is not None:
@@ -516,6 +539,7 @@ def main(argv=None) -> int:
     run.add_argument("--output", help="artifact output directory for --record")
     run.add_argument("--layer", choices=["strict", "smoke"], default=None)
     run.add_argument("--durable", action="store_true", help="execute initial durable run")
+    run.add_argument("--observe", type=Path, help="write a separate execution fingerprint to a new file")
     run.add_argument("--state-dir", help="existing durable state directory")
     run.add_argument("--run-id", help="durable run id")
     run.add_argument("--correlation-id", help="durable correlation id")
@@ -537,7 +561,9 @@ def main(argv=None) -> int:
     resume.add_argument("--suspension-id", help="durable suspension id to resolve")
     resume.add_argument("--signal-file", help="strict JSON signal file, or - for stdin")
 
-    debug = sub.add_parser("debug")
+    debug = sub.add_parser("debug", description=(
+        "Use inspect, trace, why or compare --details for recorded evidence. "
+        "Use COMMAND --help for its options."))
     debug.add_argument("debug_args", nargs=argparse.REMAINDER)
 
     sub.add_parser("metrics")
@@ -643,6 +669,7 @@ def main(argv=None) -> int:
         has_source = args.source is not None
         durable_conditional = {
             "--state-dir": args.state_dir is not None,
+            "--observe": args.observe is not None,
             "--run-id": args.run_id is not None,
             "--correlation-id": args.correlation_id is not None,
             "--input-file": args.input_file is not None,

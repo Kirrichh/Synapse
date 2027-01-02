@@ -1,5 +1,7 @@
 # Synapse Debugger User Guide
 
+See [Execution observation](EXECUTION_OBSERVATION.md) for read-only inspection, detailed comparison, path records, trace and why. The original comparison contract below remains available.
+
 - **Status:** Current as of Track C conclusion (Alpha3f)
 - **Scope:** Documentation only
 - **Audience:** Engineers recording, replaying, and comparing Synapse runs.
